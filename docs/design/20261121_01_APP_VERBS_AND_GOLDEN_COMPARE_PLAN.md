@@ -1,7 +1,7 @@
 ---
 title: App verbs in scripts, and screenshot comparison against golden images
 date: 2026-11-21
-status: Draft
+status: In implementation
 covers:
   - "`MorphApp::on_script(ctx, verb, rest) -> ScriptReply`, a defaulted hook that receives every script line whose verb is not a built-in command, with the rest of the line verbatim"
   - "`Command::Custom { verb, rest }`, `ScriptReply` and `ScriptError::App`, in batch runs"
