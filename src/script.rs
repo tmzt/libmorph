@@ -17,6 +17,14 @@
 //! of the line is a comment, except on an `open` line, where `#` belongs to
 //! the URL's fragment. Coordinates are physical pixels of the surface.
 //! The whole script is checked when it is parsed, before any GPU work.
+//!
+//! A line whose first word is not a built-in command is the app's own verb:
+//! [`Command::Custom`], delivered to
+//! [`MorphApp::on_script`](crate::MorphApp::on_script) when the run reaches
+//! it with the rest of the line verbatim (`#` included; there are no
+//! comments on such a line). Whether the app has the verb is therefore known
+//! only then: a misspelt built-in is an app verb that the app answers
+//! [`ScriptReply::Unknown`] to, which fails the run naming the line.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -75,6 +83,21 @@ pub fn run<A: crate::MorphApp>(
     run: ScriptRun,
 ) -> Result<Report, crate::MorphError> {
     crate::runner::run_script::<A>(script, run)
+}
+
+/// An app's answer to a script line it was handed
+/// ([`MorphApp::on_script`](crate::MorphApp::on_script)).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum ScriptReply {
+    /// Handled.
+    Ok,
+    /// Handled, with a line of text, which the run logs.
+    Text(String),
+    /// Not a verb this app has: a run error naming the line.
+    Unknown,
+    /// A verb of this app that failed: a run error with this text.
+    Error(String),
 }
 
 /// The default frame rate.
@@ -216,6 +239,11 @@ pub enum Command {
     /// the watched grade becomes `Unknown`. A later `disk-space <free>
     /// <total>` reads again. Accepted while suspended.
     DiskUnreadable,
+    /// `<verb> <rest>`: any line whose verb is not built in, for
+    /// [`MorphApp::on_script`](crate::MorphApp::on_script). The verb matches
+    /// `[A-Za-z0-9][A-Za-z0-9_.:-]*`; `rest` is the text after it, trimmed
+    /// and otherwise verbatim (`#`, quotes and JSON included, no comment).
+    Custom { verb: String, rest: String },
 }
 
 /// Why a script could not be loaded, checked or run.
@@ -224,6 +252,12 @@ pub enum Command {
 pub enum ScriptError {
     /// A malformed or inconsistent command. Lines count from 1.
     Parse {
+        line: u32,
+        message: String,
+    },
+    /// The app answered a script line with
+    /// [`ScriptReply::Unknown`] or [`ScriptReply::Error`].
+    App {
         line: u32,
         message: String,
     },
@@ -238,6 +272,7 @@ impl fmt::Display for ScriptError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Parse { line, message } => write!(f, "script line {line}: {message}"),
+            Self::App { line, message } => write!(f, "script line {line}: {message}"),
             Self::Io(error) => write!(f, "script: {error}"),
             Self::Encode(error) => write!(f, "screenshot: {error}"),
             Self::Disabled => f.write_str("libmorph was built without the `script` feature"),
@@ -280,6 +315,23 @@ impl Script {
                     });
                 }
                 steps.push((line, Command::CameraQr(payload.to_owned())));
+                continue;
+            }
+            // A verb that is not built in is the app's, and its rest is
+            // verbatim. A line that starts with `#` is a comment.
+            if let Some(verb) = first
+                && !BUILTIN_VERBS.contains(&verb)
+                && !text.trim_start().starts_with('#')
+                && valid_verb(verb)
+            {
+                let rest = text.trim_start()[verb.len()..].trim();
+                steps.push((
+                    line,
+                    Command::Custom {
+                        verb: verb.to_owned(),
+                        rest: rest.to_owned(),
+                    },
+                ));
                 continue;
             }
             let text = if first == Some("open") {
@@ -394,6 +446,11 @@ pub(crate) enum Action {
     CameraFrame(PathBuf),
     CameraDeny {
         settings_only: bool,
+    },
+    /// An app verb, for `MorphApp::on_script`.
+    App {
+        verb: String,
+        rest: String,
     },
     Media {
         paths: Vec<PathBuf>,
@@ -612,6 +669,23 @@ impl Planner {
                 self.push(line, Action::DiskSpace(Some((free, total))));
             }
             Command::DiskUnreadable => self.push(line, Action::DiskSpace(None)),
+            Command::Custom { verb, rest } => {
+                if BUILTIN_VERBS.contains(&verb.as_str()) {
+                    return Err(format!("`{verb}` is a built-in command, not an app verb"));
+                }
+                if !valid_verb(verb) {
+                    return Err(format!(
+                        "`{verb}` is not a verb: A-Z, a-z, 0-9, `_`, `.`, `:`, `-`, starting with a letter or digit"
+                    ));
+                }
+                self.push(
+                    line,
+                    Action::App {
+                        verb: verb.clone(),
+                        rest: rest.clone(),
+                    },
+                );
+            }
         }
         Ok(())
     }
@@ -660,6 +734,44 @@ impl Planner {
             Err(format!("touch {id} is not down"))
         }
     }
+}
+
+/// Every verb `parse_command` accepts; any other first word is an app verb.
+const BUILTIN_VERBS: &[&str] = &[
+    "fps",
+    "frames",
+    "touch",
+    "tap",
+    "drag",
+    "hover",
+    "key",
+    "screenshot",
+    "geometry",
+    "suspend",
+    "resume",
+    "exit",
+    "low-memory",
+    "trim-memory",
+    "gpu-report",
+    "open",
+    "intent",
+    "camera-qr",
+    "camera-frame",
+    "camera-deny",
+    "camera-deny-forever",
+    "media",
+    "media-camera",
+    "media-cancel",
+    "media-deny",
+    "media-deny-forever",
+    "disk-space",
+    "all-files-access",
+];
+
+fn valid_verb(verb: &str) -> bool {
+    let mut bytes = verb.bytes();
+    bytes.next().is_some_and(|b| b.is_ascii_alphanumeric())
+        && bytes.all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b':' | b'-'))
 }
 
 fn touch(id: u64, phase: TouchPhase, x: f32, y: f32) -> Touch {
@@ -1389,10 +1501,91 @@ mod tests {
     }
 
     #[test]
+    fn app_verbs_keep_the_rest_of_the_line_verbatim() {
+        let rest = r#"{"a": [1,  2], "b": "x # y"}  # not a comment"#;
+        let source =
+            format!("frames 1\n  ui.set-value  {rest}  \nframse 3\nping\n# a comment\n#frames 2\n");
+        let script = Script::parse(&source).unwrap();
+        assert_eq!(
+            actions(&source),
+            [
+                Action::Frames(1),
+                Action::App {
+                    verb: "ui.set-value".into(),
+                    rest: rest.into()
+                },
+                Action::App {
+                    verb: "framse".into(),
+                    rest: "3".into()
+                },
+                Action::App {
+                    verb: "ping".into(),
+                    rest: String::new()
+                },
+            ]
+        );
+        assert_eq!(script.last_line(), Some(4));
+        assert_eq!(
+            Script::from_commands(vec![Command::Custom {
+                verb: "x".into(),
+                rest: "a #b".into()
+            }])
+            .unwrap()
+            .actions(),
+            [(
+                1,
+                Action::App {
+                    verb: "x".into(),
+                    rest: "a #b".into()
+                }
+            )]
+        );
+    }
+
+    #[test]
+    fn built_in_verbs_never_become_app_verbs() {
+        for verb in super::BUILTIN_VERBS {
+            // A built-in with no operands is a usage error or a command,
+            // never an app verb.
+            let parsed = Script::parse(verb);
+            assert!(
+                !matches!(parsed, Ok(ref s) if s.steps.iter().any(|(_, c)| matches!(c, Command::Custom { .. }))),
+                "{verb}"
+            );
+            if let Err(ScriptError::Parse { message, .. }) = parsed {
+                assert!(!message.contains("unknown command"), "{verb}: {message}");
+            }
+        }
+        for (command, expected) in [
+            (
+                Command::Custom {
+                    verb: "frames".into(),
+                    rest: String::new(),
+                },
+                "built-in",
+            ),
+            (
+                Command::Custom {
+                    verb: "a b".into(),
+                    rest: String::new(),
+                },
+                "not a verb",
+            ),
+        ] {
+            match Script::from_commands(vec![command]) {
+                Err(ScriptError::Parse { message, .. }) => {
+                    assert!(message.contains(expected), "{message}");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+    }
+
+    #[test]
     fn line_rejections() {
         let cases = [
-            ("capture", "unknown command `capture`"),
-            ("frame 1", "unknown command"),
+            ("fr$ame 1", "unknown command `fr$ame`"),
+            ("-frame 1", "unknown command"),
             ("frames", "usage: frames"),
             ("frames 1 2", "usage: frames"),
             ("frames -1", "not a whole number"),

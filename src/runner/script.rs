@@ -11,7 +11,7 @@ use crate::camera::ScriptFrame;
 use crate::gpu::{self, DeviceRequest};
 use crate::media::{MediaSource, ScriptAnswer, ScriptFile};
 use crate::screenshot::{self, Entry, ExitBy, Manifest};
-use crate::script::{Action, Report, Screenshot, Script, ScriptError, ScriptRun};
+use crate::script::{Action, Report, Screenshot, Script, ScriptError, ScriptReply, ScriptRun};
 use crate::{Audio, MorphApp, MorphContext, MorphError, SafeArea};
 
 /// See [`crate::script::run`].
@@ -184,6 +184,21 @@ fn play<A: MorphApp>(
                     rgba,
                 });
             }
+            Action::App { verb, rest } => match shell.app.on_script(&mut shell.ctx, &verb, &rest) {
+                ScriptReply::Ok => {}
+                ScriptReply::Text(text) => {
+                    log::info!("libmorph: script line {line}: {verb}: {text}");
+                }
+                ScriptReply::Unknown => {
+                    return Err(ScriptError::App {
+                        line,
+                        message: format!("unknown command `{verb}` (the app does not handle it)"),
+                    });
+                }
+                ScriptReply::Error(message) => {
+                    return Err(ScriptError::App { line, message });
+                }
+            },
             Action::CameraDeny { settings_only } => shell.ctx.camera.script_deny(settings_only),
             Action::Media { paths, camera } => {
                 let mut files = Vec::with_capacity(paths.len());

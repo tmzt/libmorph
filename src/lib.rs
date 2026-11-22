@@ -71,6 +71,7 @@ pub use link::OpenLinkError;
 pub use memory::{MemoryPressure, TrimLevel};
 pub use permission::{PermissionRequest, Permissions};
 pub use safe_area::SafeArea;
+pub use script::ScriptReply;
 pub use secure_store::{
     MAX_NAME_LEN, MAX_VALUE_LEN, Protection, PutOptions, SecureStore, SecureStoreError,
 };

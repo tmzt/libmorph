@@ -3,6 +3,7 @@
 use std::time::Duration;
 
 use crate::log_once::log_once;
+use crate::script::ScriptReply;
 use crate::service::ServiceEvent;
 use crate::{
     AudioSetup, GpuEvent, GpuInBackground, Key, KeyStatus, LimitsRequest, MorphContext,
@@ -448,6 +449,21 @@ pub trait MorphApp: Sized + 'static {
     /// [`ctx.gpu()`](MorphContext::gpu) before GPU work, and defer it.
     fn on_open_url(&mut self, ctx: &mut MorphContext, url: &str) {
         let _ = (ctx, url);
+    }
+
+    /// A script line whose first word is not a built-in command: the app's
+    /// own verb, delivered in order with the script's frames, touches and
+    /// screenshots (see [`script`](crate::script)). `rest` is the rest of
+    /// the line, trimmed and otherwise verbatim: `#`, JSON and quotes are
+    /// the app's to parse. The reply decides the run: `Unknown` and `Error`
+    /// fail a batch run naming the line.
+    ///
+    /// Called also while suspended, so check [`ctx.gpu()`](MorphContext::gpu)
+    /// before GPU work. Scripted runs only; the default returns
+    /// [`ScriptReply::Unknown`].
+    fn on_script(&mut self, ctx: &mut MorphContext, verb: &str, rest: &str) -> ScriptReply {
+        let _ = (ctx, verb, rest);
+        ScriptReply::Unknown
     }
 
     /// An intent reached the app, whole: a deep link, a launcher tap, or
