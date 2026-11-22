@@ -197,3 +197,10 @@ AGENTS.md (`cargo fmt -p libmorph -- --check`, `cargo clippy -p libmorph
 3. **Version.** `libmorph` 0.11.0, `VERSIONS.md`, `Cargo.lock`, tag
    `v0.11.0`, in one commit (Rule 5.3).
    **Done when:** `cargo test -p libmorph --features script` passes at the tag.
+
+## Amendment — 2026-11-21 22:36 EST: Implementation started
+
+Step 1 was committed in `a984ed8` (the code and its tests) a moment before
+this amendment, which was missed from that commit by a slip; they are
+adjacent. The status is `In implementation`, and this document is now
+immutable (Rule 1.5).
