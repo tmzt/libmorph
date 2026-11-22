@@ -2246,3 +2246,14 @@ warnings. `cargo test -p libmorph` (185 lib tests; 195 with `--features
 script`, run against the same libmobile tree through a `--config`
 patch before the push) and `cargo test -p libmorph-build` (with the new
 test and doctest) pass.
+
+## 2026-11-21 22:35 EST — App verbs in scripts and golden comparison
+
+Plan: `docs/design/20261121_01_APP_VERBS_AND_GOLDEN_COMPARE_PLAN.md` (Draft;
+the first implementing commit sets it `In implementation`). New work: a
+defaulted `MorphApp::on_script` hook with `Command::Custom`, and
+`screenshot <name> compare <golden.png>`. It is requested for a consumer's
+scripted tests; libmorph stays ignorant of it. A live socket mode and a
+public `capture_rgb` were considered and dropped by the owner before any
+code. Released as 0.11.0 (Rule 5.4: `Script::parse` accepts verbs it used to
+reject).
