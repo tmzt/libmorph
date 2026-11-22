@@ -2257,3 +2257,11 @@ scripted tests; libmorph stays ignorant of it. A live socket mode and a
 public `capture_rgb` were considered and dropped by the owner before any
 code. Released as 0.11.0 (Rule 5.4: `Script::parse` accepts verbs it used to
 reject).
+
+## 2026-11-21 22:38 EST — App verbs and golden compare: departures
+
+Plan: `docs/design/20261121_01_APP_VERBS_AND_GOLDEN_COMPARE_PLAN.md`, step 2:
+no example script was added; the tests (`tests/script_compare.rs`) are the
+worked example, since a golden needs an app that draws something known.
+Step 1: the plan's status change and amendment missed the code commit and
+followed it in `2092b1d` and `bbf1f74`.
