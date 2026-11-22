@@ -680,3 +680,23 @@ CHANGES.md of the same date). Not strictly additive:
   additive: app plugin registration (`gradle::AppPlugin`,
   `Project::plugin`), Kotlin only on Android. libmorph's own API is
   unchanged.
+
+## libmorph 0.11.0 — 2026-11-21 (tag `v0.11.0`)
+
+A minor bump under Rule 5.4 for a change a caller can observe; everything
+else is additive.
+
+- **Breaking**: `Script::parse` accepts a line whose first word is not a
+  built-in command, as an app verb (`Command::Custom`); it used to reject
+  it as `unknown command`. A misspelt built-in is now an error when the run
+  reaches it, not when the script is parsed.
+- Added: `MorphApp::on_script(ctx, verb, rest) -> ScriptReply`, defaulted to
+  `ScriptReply::Unknown`; `script::ScriptReply` (`Ok`, `Text`, `Unknown`,
+  `Error`; `#[non_exhaustive]`, also at the crate root);
+  `Command::Custom { verb, rest }` and `Command::ScreenshotCompare { name,
+  golden }` (`Command` is `#[non_exhaustive]`); `ScriptError::App { line,
+  message }` (an `Unknown` or `Error` reply fails a batch run).
+- Added: the script command `screenshot <name> compare <golden.png>`, which
+  adds a `compare` object to that screenshot's entry in `run.json`
+  (`match_percent`, the percentage of decoded RGBA bytes matching, never a
+  failure).
