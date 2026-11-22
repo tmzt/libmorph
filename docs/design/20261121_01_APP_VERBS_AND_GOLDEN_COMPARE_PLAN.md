@@ -1,7 +1,7 @@
 ---
 title: App verbs in scripts, and screenshot comparison against golden images
 date: 2026-11-21
-status: In implementation
+status: Implemented
 covers:
   - "`MorphApp::on_script(ctx, verb, rest) -> ScriptReply`, a defaulted hook that receives every script line whose verb is not a built-in command, with the rest of the line verbatim"
   - "`Command::Custom { verb, rest }`, `ScriptReply` and `ScriptError::App`, in batch runs"
@@ -204,3 +204,14 @@ Step 1 was committed in `a984ed8` (the code and its tests) a moment before
 this amendment, which was missed from that commit by a slip; they are
 adjacent. The status is `In implementation`, and this document is now
 immutable (Rule 1.5).
+
+## Amendment — 2026-11-21 22:38 EST: Implemented
+
+Every step is done and its **Done when:** holds (the headless tests ran on
+the Mac's GPU, not skipped). The commits:
+
+| Step | Commit |
+|---|---|
+| 1. App verbs | `a984ed8` (status and amendment: `2092b1d`, `bbf1f74`) |
+| 2. Compare | `3d49a19` (no example script; see CHANGES.md) |
+| 3. Version 0.11.0 | `652a670`, tag `v0.11.0` |
