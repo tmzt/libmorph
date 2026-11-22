@@ -69,6 +69,65 @@ pub(crate) fn decode_png_rgba(file: &[u8]) -> Result<(u32, u32, Vec<u8>), png::D
     Ok((info.width, info.height, rgba))
 }
 
+/// The outcome of comparing a capture with a golden image.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Compare {
+    /// The golden path as written in the script.
+    pub golden: String,
+    pub result: CompareResult,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum CompareResult {
+    /// Equal byte positions of the two RGBA buffers, of `total`.
+    Match { matching: u64, total: u64 },
+    /// The sizes differ: 0 percent.
+    SizeMismatch {
+        shot: (u32, u32),
+        golden: (u32, u32),
+    },
+    /// The golden could not be read or decoded.
+    Error(String),
+}
+
+impl CompareResult {
+    pub fn percent(&self) -> Option<f64> {
+        match self {
+            Self::Match { matching, total } => Some(if *total == 0 {
+                100.0
+            } else {
+                100.0 * *matching as f64 / *total as f64
+            }),
+            Self::SizeMismatch { .. } => Some(0.0),
+            Self::Error(_) => None,
+        }
+    }
+}
+
+/// Compare tight RGB rows (alpha taken as 255) with decoded RGBA rows,
+/// byte by byte over `4 * width * height` positions.
+pub(crate) fn compare_rgb_rgba(
+    rgb: &[u8],
+    shot: (u32, u32),
+    golden: (u32, u32, &[u8]),
+) -> CompareResult {
+    if shot != (golden.0, golden.1) {
+        return CompareResult::SizeMismatch {
+            shot,
+            golden: (golden.0, golden.1),
+        };
+    }
+    let mut matching = 0u64;
+    for (a, b) in rgb.chunks_exact(3).zip(golden.2.chunks_exact(4)) {
+        matching += u64::from(a[0] == b[0]) + u64::from(a[1] == b[1]) + u64::from(a[2] == b[2]);
+        matching += u64::from(b[3] == 255);
+    }
+    CompareResult::Match {
+        matching,
+        total: 4 * u64::from(shot.0) * u64::from(shot.1),
+    }
+}
+
 /// CRC-32 of the tight RGB rows: the same whichever encoder wrote the file.
 pub(crate) fn pixels_crc32(rgb: &[u8]) -> u32 {
     crc32fast::hash(rgb)
@@ -102,6 +161,8 @@ pub(crate) struct Entry {
     pub frame: u64,
     pub line: u32,
     pub pixels_crc32: u32,
+    /// `screenshot ... compare`: how it matched the golden image.
+    pub compare: Option<Compare>,
 }
 
 /// `run.json`.
@@ -158,9 +219,13 @@ impl Manifest {
                 } else {
                     ""
                 };
+                let compare = entry
+                    .compare
+                    .as_ref()
+                    .map_or_else(String::new, |c| format!(", \"compare\": {}", c.to_json()));
                 let _ = writeln!(
                     json,
-                    "    {{ \"file\": {}, \"frame\": {}, \"line\": {}, \"pixels_crc32\": \"{:08x}\" }}{comma}",
+                    "    {{ \"file\": {}, \"frame\": {}, \"line\": {}, \"pixels_crc32\": \"{:08x}\"{compare} }}{comma}",
                     string(&entry.file),
                     entry.frame,
                     entry.line,
@@ -171,6 +236,25 @@ impl Manifest {
         }
         json.push_str("}\n");
         json
+    }
+}
+
+impl Compare {
+    fn to_json(&self) -> String {
+        let golden = string(&self.golden);
+        match &self.result {
+            CompareResult::Match { matching, total } => format!(
+                "{{ \"golden\": {golden}, \"match_percent\": {:.4}, \"matching_bytes\": {matching}, \"total_bytes\": {total} }}",
+                self.result.percent().unwrap_or(0.0)
+            ),
+            CompareResult::SizeMismatch { shot, golden: g } => format!(
+                "{{ \"golden\": {golden}, \"match_percent\": 0.0000, \"size\": [{}, {}], \"golden_size\": [{}, {}] }}",
+                shot.0, shot.1, g.0, g.1
+            ),
+            CompareResult::Error(error) => {
+                format!("{{ \"golden\": {golden}, \"error\": {} }}", string(error))
+            }
+        }
     }
 }
 
@@ -197,6 +281,7 @@ fn string(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use super::{Compare, CompareResult, compare_rgb_rgba};
     use super::{Entry, ExitBy, Manifest, decode_png_rgba, encode_png, pixels_crc32, unpad_rgb};
 
     const SIZE: (u32, u32) = (3, 2);
@@ -313,12 +398,14 @@ mod tests {
                     frame: 30,
                     line: 3,
                     pixels_crc32: 0x1c29_1ca3,
+                    compare: None,
                 },
                 Entry {
                     file: "after.png".into(),
                     frame: 51,
                     line: 8,
                     pixels_crc32: 0xa,
+                    compare: None,
                 },
             ],
         };
@@ -354,5 +441,56 @@ mod tests {
             "{json}"
         );
         assert!(json.ends_with("  \"screenshots\": []\n}\n"), "{json}");
+    }
+
+    #[test]
+    fn compare_counts_rgba_bytes_and_alpha_is_255() {
+        let rgb = [10, 20, 30, 40, 50, 60];
+        let same = [10, 20, 30, 255, 40, 50, 60, 255];
+        assert_eq!(
+            compare_rgb_rgba(&rgb, (2, 1), (2, 1, &same)),
+            CompareResult::Match {
+                matching: 8,
+                total: 8
+            }
+        );
+        // One byte of colour, and one alpha byte that is not 255.
+        let other = [10, 21, 30, 255, 40, 50, 60, 128];
+        let result = compare_rgb_rgba(&rgb, (2, 1), (2, 1, &other));
+        assert_eq!(
+            result,
+            CompareResult::Match {
+                matching: 6,
+                total: 8
+            }
+        );
+        assert_eq!(result.percent(), Some(75.0));
+        assert_eq!(
+            compare_rgb_rgba(&rgb, (2, 1), (1, 2, &same)),
+            CompareResult::SizeMismatch {
+                shot: (2, 1),
+                golden: (1, 2)
+            }
+        );
+    }
+
+    #[test]
+    fn compare_json_has_a_fixed_shape() {
+        let c = |result| Compare {
+            golden: "g \"x\".png".into(),
+            result,
+        };
+        assert_eq!(
+            c(CompareResult::Error("no file".into())).to_json(),
+            r#"{ "golden": "g \"x\".png", "error": "no file" }"#
+        );
+        assert_eq!(
+            c(CompareResult::Match {
+                matching: 1,
+                total: 3
+            })
+            .to_json(),
+            r#"{ "golden": "g \"x\".png", "match_percent": 33.3333, "matching_bytes": 1, "total_bytes": 3 }"#
+        );
     }
 }

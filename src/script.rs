@@ -18,6 +18,10 @@
 //! the URL's fragment. Coordinates are physical pixels of the surface.
 //! The whole script is checked when it is parsed, before any GPU work.
 //!
+//! `screenshot <name> compare <golden.png>` also reports, in `run.json`, the
+//! percentage of decoded RGBA bytes that match the golden image; it never
+//! fails the run.
+//!
 //! A line whose first word is not a built-in command is the app's own verb:
 //! [`Command::Custom`], delivered to
 //! [`MorphApp::on_script`](crate::MorphApp::on_script) when the run reaches
@@ -136,6 +140,13 @@ pub enum Command {
     Key(Key),
     /// `screenshot [<name>]`: the last rendered frame to `<name>.png`.
     Screenshot(Option<String>),
+    /// `screenshot <name> compare <golden.png>`: as `screenshot <name>`, and
+    /// the capture is compared with the golden image: the percentage of
+    /// decoded RGBA bytes that match (the capture has alpha 255), 0 with
+    /// both sizes if the sizes differ, reported in `run.json` and never a
+    /// failure. The path is relative to the script's file, without
+    /// whitespace or `#`.
+    ScreenshotCompare { name: String, golden: PathBuf },
     /// `geometry <width> <height>`: the window reports a new size, in
     /// physical pixels, as it does when the device turns.
     ///
@@ -429,6 +440,8 @@ pub(crate) enum Action {
     Screenshot {
         name: String,
         frame: u64,
+        /// The golden image to compare with, as written in the script.
+        compare: Option<PathBuf>,
     },
     Geometry {
         width: u32,
@@ -567,23 +580,12 @@ impl Planner {
                 running("key", self.suspended)?;
                 self.push(line, Action::Key(*key));
             }
-            Command::Screenshot(name) => {
-                running("screenshot", self.suspended)?;
-                if self.frames == 0 {
-                    return Err("`screenshot` before any frame has run".into());
+            Command::Screenshot(name) => self.screenshot(line, name.as_ref(), None)?,
+            Command::ScreenshotCompare { name, golden } => {
+                if golden.as_os_str().is_empty() {
+                    return Err("`screenshot ... compare` takes a PNG path".into());
                 }
-                let name = match name {
-                    Some(name) => {
-                        check_name(name)?;
-                        name.clone()
-                    }
-                    None => format!("screenshot-{:06}", self.frames),
-                };
-                if !self.names.insert(name.clone()) {
-                    return Err(format!("screenshot `{name}` is already taken"));
-                }
-                let frame = self.frames;
-                self.push(line, Action::Screenshot { name, frame });
+                self.screenshot(line, Some(name), Some(golden))?;
             }
             Command::Geometry { width, height } => {
                 if *width == 0 || *height == 0 {
@@ -687,6 +689,40 @@ impl Planner {
                 );
             }
         }
+        Ok(())
+    }
+
+    fn screenshot(
+        &mut self,
+        line: u32,
+        name: Option<&String>,
+        compare: Option<&PathBuf>,
+    ) -> Result<(), String> {
+        if self.suspended {
+            return Err("`screenshot` while suspended".into());
+        }
+        if self.frames == 0 {
+            return Err("`screenshot` before any frame has run".into());
+        }
+        let name = match name {
+            Some(name) => {
+                check_name(name)?;
+                name.clone()
+            }
+            None => format!("screenshot-{:06}", self.frames),
+        };
+        if !self.names.insert(name.clone()) {
+            return Err(format!("screenshot `{name}` is already taken"));
+        }
+        let frame = self.frames;
+        self.push(
+            line,
+            Action::Screenshot {
+                name,
+                frame,
+                compare: compare.cloned(),
+            },
+        );
         Ok(())
     }
 
@@ -874,8 +910,19 @@ fn parse_command(words: &[&str]) -> Result<Command, String> {
             Command::Key(key(args[0])?)
         }
         "screenshot" => {
-            arity(&[0, 1], "screenshot [<name>]")?;
-            Command::Screenshot(args.first().map(|name| (*name).to_owned()))
+            const USAGE: &str = "screenshot [<name> [compare <golden.png>]]";
+            arity(&[0, 1, 3], USAGE)?;
+            if args.len() == 3 {
+                if args[1] != "compare" {
+                    return Err(format!("usage: {USAGE}"));
+                }
+                Command::ScreenshotCompare {
+                    name: args[0].to_owned(),
+                    golden: PathBuf::from(args[2]),
+                }
+            } else {
+                Command::Screenshot(args.first().map(|name| (*name).to_owned()))
+            }
         }
         "geometry" => {
             arity(&[2], "geometry <width> <height>")?;
@@ -1170,6 +1217,7 @@ mod tests {
                 Action::Screenshot {
                     name: "screenshot-000003".into(),
                     frame: 3,
+                    compare: None,
                 },
             ]
         );
@@ -1429,6 +1477,7 @@ mod tests {
         assert!(actions.contains(&Action::Screenshot {
             name: "screenshot-000005".into(),
             frame: 5,
+            compare: None,
         }));
     }
 
@@ -1467,6 +1516,7 @@ mod tests {
                 Action::Screenshot {
                     name: "screenshot-000003".into(),
                     frame: 3,
+                    compare: None,
                 },
             ]
         );
@@ -1540,6 +1590,36 @@ mod tests {
                 }
             )]
         );
+    }
+
+    #[test]
+    fn screenshot_compare_parses_and_plans() {
+        let a = actions("frames 1\nscreenshot s compare gold/s.png\nscreenshot t");
+        assert_eq!(
+            a[1],
+            Action::Screenshot {
+                name: "s".into(),
+                frame: 1,
+                compare: Some("gold/s.png".into())
+            }
+        );
+        assert!(matches!(&a[2], Action::Screenshot { compare: None, .. }));
+        for (source, expected) in [
+            ("frames 1\nscreenshot s compare", "usage: screenshot"),
+            ("frames 1\nscreenshot s cmp g.png", "usage: screenshot"),
+            (
+                "frames 1\nscreenshot s compare g.png x",
+                "usage: screenshot",
+            ),
+            ("screenshot s compare g.png", "before any frame"),
+            (
+                "frames 1\nscreenshot s\nscreenshot s compare g.png",
+                "already taken",
+            ),
+        ] {
+            let (_, message) = rejected(source);
+            assert!(message.contains(expected), "{source}: {message}");
+        }
     }
 
     #[test]
@@ -1673,6 +1753,7 @@ mod tests {
                     Action::Screenshot {
                         name: "screenshot-000002".into(),
                         frame: 2,
+                        compare: None,
                     }
                 ),
             ]

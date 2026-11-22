@@ -111,8 +111,27 @@ fn play<A: MorphApp>(
                 let status = shell.key(key);
                 log::debug!("libmorph: script line {line}: {key:?} -> {status:?}");
             }
-            Action::Screenshot { name, frame } => {
+            Action::Screenshot {
+                name,
+                frame,
+                compare,
+            } => {
                 let rgb = read_rgb(shell)?;
+                let compare = compare.map(|golden| {
+                    let compare = compare_golden(&rgb, shell.ctx.surface_size, script, &golden);
+                    match compare.result.percent() {
+                        Some(percent) => log::info!(
+                            "libmorph: script line {line}: {name}: {percent:.4}% match with {}",
+                            compare.golden
+                        ),
+                        None => log::warn!(
+                            "libmorph: script line {line}: {name}: compare with {} failed: {:?}",
+                            compare.golden,
+                            compare.result
+                        ),
+                    }
+                    compare
+                });
                 let file = format!("{name}.png");
                 let png = screenshot::encode_png(&rgb, shell.ctx.surface_size)
                     .map_err(|error| ScriptError::Encode(Box::new(error)))?;
@@ -122,6 +141,7 @@ fn play<A: MorphApp>(
                     frame,
                     line,
                     pixels_crc32: screenshot::pixels_crc32(&rgb),
+                    compare,
                 });
             }
             // What `Adapter::resized` does for a `WindowResized`: the
@@ -268,6 +288,32 @@ fn play<A: MorphApp>(
         }
     }
     Ok(())
+}
+
+/// Compare the capture with a golden PNG, relative to the script's file. Any
+/// failure to read it is a result, not an error: a comparison never fails a
+/// run.
+fn compare_golden(
+    rgb: &[u8],
+    size: (u32, u32),
+    script: &Script,
+    golden: &Path,
+) -> screenshot::Compare {
+    let path = match script.path().and_then(Path::parent) {
+        Some(dir) => dir.join(golden),
+        None => golden.to_owned(),
+    };
+    let result = match std::fs::read(&path) {
+        Err(error) => screenshot::CompareResult::Error(format!("{}: {error}", path.display())),
+        Ok(file) => match screenshot::decode_png_rgba(&file) {
+            Err(error) => screenshot::CompareResult::Error(format!("{}: {error}", path.display())),
+            Ok((w, h, rgba)) => screenshot::compare_rgb_rgba(rgb, size, (w, h, &rgba)),
+        },
+    };
+    screenshot::Compare {
+        golden: golden.display().to_string(),
+        result,
+    }
 }
 
 /// Copy the offscreen texture back as tight RGB rows. Blocks until the GPU
