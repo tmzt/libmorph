@@ -160,3 +160,49 @@ desktop app's keys will later need for the data-protection Keychain.
    and `struct FlankrNoise; impl NoiseKind for FlankrNoise { const KIND
    = "flankr.noise.x25519.v1"; }`. **Done when:** the S23 and the Mac
    reconnect with the keys they already have.
+
+## Amendment — 2026-12-05 18:40 EST: keys through libkeychain, not a libhardline dependency
+
+The owner, 2026-12-05: "both libmorph and libhardline need a version of
+the keychain code, each should have it enabled by feature with an
+adaptive trait (this handles the pure cli and mobile/desktop app cases),
+we don't need to too active versions of the code running"; "the plan would
+be more like a libkeychain used alongside the other crates which both
+libdevice and libhardline depend on"; "yes, let's put it in flankrapp and
+make it public (MIT/Apache-2 Rust-style license)"; "the Android
+implementation stays in libmobile with the traits now coming from
+libkeychain, the Mac implementation moves to libkeychain".
+
+This replaces the front matter's first two `covers` items and its
+"libhardline made public" item, decisions 1 to 4, and steps 1, 2 and 5.
+The bundle (decision 5), the script (decision 6) and steps 3 and 4 stay.
+
+1. **libkeychain** (`github.com/flankrapp/libkeychain`, public, MIT OR
+   Apache-2.0) holds the vault traits, the key-store engine behind a
+   `Backend` trait, the macOS Keychain stores and the `EngineVault`
+   adapter, under its plan
+   `~/src/libkeychain/docs/design/20261205_01_LIBKEYCHAIN_EXTRACTION_PLAN.md`.
+   libdevice (the Mac side, through libkeychain), libmobile (Android's
+   Keystore, implementing libkeychain's `Backend`) and libhardline (a
+   `keychain` feature for command-line programs) all pin one rev of it,
+   so one copy is built. libhardline stays private, and libmorph does not
+   depend on it.
+2. **libmorph's feature, `key-vault`** (replacing `hardline`), adds
+   `ctx.key_vault::<K: NoiseKind>()`, an `EngineVault<K, Vault>` over the
+   same `Vault` as `ctx.key_store()`, and `ctx.blob_store()`, a
+   `BlobStore` over `ctx.secure_store()`. They are libkeychain's types,
+   re-exported as `libmorph::key_vault`, over libdevice's `Vault` on the
+   desktop and libmobile's on Android.
+3. **No drift checks.** With one definition of the traits and one engine
+   there is nothing to compare; decision 4 goes. What stays is a test,
+   under `key-vault` with libdevice's memory vault, that a key made
+   through `ctx.key_vault::<K>()` reads through `key_store::with_key` and
+   the other way round.
+4. **Steps.** Step 1 becomes "libmorph on libdevice 0.1.5 and libmobile
+   0.5.6 (libkeychain plan, steps 6 and 7), with `key-vault`"; **Done
+   when:** the test of item 3 passes, and `cargo generate-lockfile` in a
+   clean clone of libmorph succeeds without GitHub credentials. Step 2
+   (the drift checks) is dropped. Step 5 becomes flankr's app using
+   `ctx.key_vault::<FlankrNoise>()` and `ctx.blob_store()` in place of
+   `MorphVault` and `MorphBlobStore`; **Done when:** as before, the S23
+   and the Mac reconnect with the keys they already have.
