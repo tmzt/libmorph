@@ -47,7 +47,7 @@ pub mod text_input;
 #[cfg(feature = "desktop")]
 mod window;
 
-pub use app::{Frame, MorphApp, Owned, RenderStatus};
+pub use app::{Frame, MorphApp, Owned, RenderStatus, Resize};
 pub use audio::{
     Audio, AudioEvent, AudioSetup, AudioState, AudioStream, CaptureFormat, CaptureMode, Captured,
     OutputFormat, Sink, SinkId, Sound, Source, SourceId, Voice,

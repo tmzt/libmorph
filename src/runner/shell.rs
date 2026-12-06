@@ -721,6 +721,11 @@ impl<A: MorphApp> Shell<A> {
     }
 
     #[cfg(not(target_os = "android"))]
+    /// The window's size changed: `on_resize`, with or without a device.
+    pub fn resized(&mut self, size: crate::Resize) {
+        self.app.on_resize(&mut self.ctx, size);
+    }
+
     pub fn hover(&mut self, x: f32, y: f32) {
         if self.input_allowed() {
             self.app.on_hover(&mut self.ctx, x, y);

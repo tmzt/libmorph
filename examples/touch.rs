@@ -82,6 +82,16 @@ impl MorphApp for TouchDemo {
         log::debug!("hover ({x}, {y})");
     }
 
+    fn on_resize(&mut self, ctx: &mut MorphContext, size: libmorph::Resize) {
+        log::info!(
+            "resized to {} x {} points at {}x, surface {:?}",
+            size.width,
+            size.height,
+            size.scale_factor,
+            ctx.surface_size(),
+        );
+    }
+
     fn on_key(&mut self, _ctx: &mut MorphContext, key: Key) -> KeyStatus {
         log::info!("{key:?}");
         // Leave every key to the system: on Android, Back still closes.

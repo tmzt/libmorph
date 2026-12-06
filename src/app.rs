@@ -10,6 +10,35 @@ use crate::{
     Permissions, Touch,
 };
 
+/// A window's new size for [`MorphApp::on_resize`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct Resize {
+    /// The width in logical points.
+    pub width: f32,
+    /// The height in logical points.
+    pub height: f32,
+    /// Physical pixels per logical point.
+    pub scale_factor: f32,
+}
+
+impl Resize {
+    /// A size of `physical` pixels at `scale_factor`.
+    #[must_use]
+    pub fn from_physical((width, height): (u32, u32), scale_factor: f32) -> Self {
+        let scale_factor = if scale_factor > 0.0 {
+            scale_factor
+        } else {
+            1.0
+        };
+        Self {
+            width: width as f32 / scale_factor,
+            height: height as f32 / scale_factor,
+            scale_factor,
+        }
+    }
+}
+
 /// The surface texture for one frame. libmorph presents it after
 /// [`MorphApp::render`] returns [`RenderStatus::Drawn`].
 pub struct Frame<'a> {
@@ -377,6 +406,17 @@ pub trait MorphApp: Sized + 'static {
     /// `Some` here (plan `20261111_03`, decision 4).
     fn on_hover(&mut self, ctx: &mut MorphContext, x: f32, y: f32) {
         let _ = (ctx, x, y);
+    }
+
+    /// The window was resized, or moved to a display of another scale
+    /// (desktop and web), after the surface was reconfigured and before
+    /// the next [`update`](Self::update). While a desktop window is being
+    /// resized this comes for every frame of the drag.
+    ///
+    /// [`ctx.gpu()`](MorphContext::gpu) may be `None` here: a released
+    /// device still hears its window change.
+    fn on_resize(&mut self, ctx: &mut MorphContext, size: Resize) {
+        let _ = (ctx, size);
     }
 
     /// A key was pressed. On Android, `Handled` keeps Back inside the app and

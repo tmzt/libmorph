@@ -142,9 +142,61 @@ pub(crate) fn overridden(app: Window, option: Option<Window>) -> Window {
     }
 }
 
+/// The file in the app's data directory a desktop window's frame is kept
+/// in, when [`DesktopWindow::remember_frame`] is set.
+pub(crate) const FRAME_FILE: &str = "libmorph-window-frame";
+
+/// A desktop window's frame in logical points: its content's top-left
+/// corner on the desktop and its content's size.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct SavedFrame {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+}
+
+impl SavedFrame {
+    /// `x y width height`, as [`Self::to_line`] writes it.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let mut numbers = text.split_whitespace().map(str::parse::<f64>);
+        let mut next = || numbers.next()?.ok().filter(|n| n.is_finite());
+        let frame = Self {
+            x: next()?,
+            y: next()?,
+            width: next()?,
+            height: next()?,
+        };
+        (frame.width >= 1.0 && frame.height >= 1.0).then_some(frame)
+    }
+
+    pub(crate) fn to_line(self) -> String {
+        format!(
+            "{} {} {} {}\n",
+            self.x.round(),
+            self.y.round(),
+            self.width.round(),
+            self.height.round()
+        )
+    }
+
+    /// Whether the frame lies wholly on one of `displays` (each `x y width
+    /// height` in logical points) and is at least `min`.
+    pub(crate) fn fits(self, displays: &[(f64, f64, f64, f64)], min: (u32, u32)) -> bool {
+        self.width >= f64::from(min.0)
+            && self.height >= f64::from(min.1)
+            && displays.iter().any(|&(x, y, width, height)| {
+                self.x >= x
+                    && self.y >= y
+                    && self.x + self.width <= x + width
+                    && self.y + self.height <= y + height
+            })
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use super::{DesktopWindow, Window, WindowSize, overridden, parse_window_option};
+    use super::{DesktopWindow, SavedFrame, Window, WindowSize, overridden, parse_window_option};
 
     #[test]
     fn presets_and_clamping() {
@@ -206,5 +258,30 @@ mod tests {
             overridden(Window::Emulated, parse_window_option("large")),
             Window::Desktop(DesktopWindow::new(WindowSize::Large))
         );
+    }
+
+    #[test]
+    fn a_saved_frame_reads_back_and_fits_its_display() {
+        let frame = SavedFrame {
+            x: 100.0,
+            y: 60.0,
+            width: 1280.0,
+            height: 800.0,
+        };
+        assert_eq!(frame.to_line(), "100 60 1280 800\n");
+        assert_eq!(SavedFrame::parse(&frame.to_line()), Some(frame));
+        for bad in ["", "1 2 3", "1 2 3 x", "1 2 0 5", "1 2 NaN 5"] {
+            assert_eq!(SavedFrame::parse(bad), None, "{bad}");
+        }
+        let display = (0.0, 0.0, 1920.0, 1080.0);
+        assert!(frame.fits(&[display], (480, 600)));
+        assert!(!frame.fits(&[display], (1300, 600)));
+        assert!(!frame.fits(&[(0.0, 0.0, 1280.0, 800.0)], (480, 600)));
+        assert!(!frame.fits(&[], (480, 600)));
+        let left = SavedFrame {
+            x: -1500.0,
+            ..frame
+        };
+        assert!(left.fits(&[display, (-1600.0, 0.0, 1600.0, 900.0)], (480, 600)));
     }
 }

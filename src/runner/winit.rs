@@ -125,6 +125,8 @@ fn start<A: MorphApp>(app_window: Option<WindowChoice>) -> Result<(), MorphError
     let mut handler = Handler::<A> {
         launch: Some(launch),
         mode,
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        frame_file: frame_file::<A>(mode),
         proxy: event_loop.create_proxy(),
         display: event_loop.owned_display_handle(),
         window: None,
@@ -184,6 +186,9 @@ struct Handler<A> {
     /// Taken when the GPU comes up.
     launch: Option<Startup>,
     mode: Mode,
+    /// Where a desktop window's frame is kept, when the app asked.
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    frame_file: Option<std::path::PathBuf>,
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     proxy: EventLoopProxy<Ready>,
     display: OwnedDisplayHandle,
@@ -238,6 +243,7 @@ impl<A: MorphApp> Handler<A> {
     /// Every way out ends here: one `on_suspend` (see `Shell::shutdown`),
     /// then the surface, the app and the window are dropped.
     fn shutdown(&mut self, event_loop: &ActiveEventLoop) {
+        self.save_frame();
         if let Some(shell) = self.shell.take() {
             shell.shutdown();
         }
@@ -247,6 +253,28 @@ impl<A: MorphApp> Handler<A> {
         }
         self.window = None;
         event_loop.exit();
+    }
+
+    /// Keep a desktop window's frame for the next run, if the app asked.
+    fn save_frame(&self) {
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        if let (Some(path), Some(window)) = (&self.frame_file, &self.window) {
+            let scale = window.scale_factor();
+            let Ok(position) = window.inner_position() else {
+                return;
+            };
+            let position = position.to_logical::<f64>(scale);
+            let size = window.inner_size().to_logical::<f64>(scale);
+            let frame = crate::window::SavedFrame {
+                x: position.x,
+                y: position.y,
+                width: size.width,
+                height: size.height,
+            };
+            if let Err(error) = std::fs::write(path, frame.to_line()) {
+                log::warn!("libmorph: the window's frame was not kept: {error}");
+            }
+        }
     }
 
     /// Called after every event that reaches the app.
@@ -264,7 +292,7 @@ impl<A: MorphApp> Handler<A> {
         let spec = &launch.spec;
         #[cfg(all(feature = "desktop", target_os = "macos"))]
         if let Mode::Desktop(desktop) = self.mode {
-            return desktop_window(event_loop, &desktop);
+            return desktop_window(event_loop, &desktop, self.frame_file.as_deref());
         }
         let attributes =
             Window::default_attributes().with_title(format!("{} (libmorph)", spec.name));
@@ -484,18 +512,71 @@ fn place(ctx: &mut MorphContext, window: &Window, (width, height): (u32, u32), m
 fn desktop_window(
     event_loop: &ActiveEventLoop,
     desktop: &crate::DesktopWindow,
+    frame_file: Option<&std::path::Path>,
 ) -> Result<Arc<Window>, MorphError> {
-    use winit::dpi::LogicalSize;
+    use winit::dpi::{LogicalPosition, LogicalSize};
     let (width, height) = desktop.size.logical(visible_area());
     let attributes = Window::default_attributes()
         .with_title(app_name())
         .with_inner_size(LogicalSize::new(width, height))
         .with_min_inner_size(LogicalSize::new(desktop.min.0, desktop.min.1))
         .with_resizable(desktop.resizable);
+    let attributes = match saved_frame(event_loop, desktop, frame_file) {
+        Some(frame) => attributes
+            .with_inner_size(LogicalSize::new(frame.width, frame.height))
+            .with_position(LogicalPosition::new(frame.x, frame.y)),
+        None => attributes,
+    };
     let window = event_loop
         .create_window(attributes)
         .map_err(MorphError::Window)?;
     Ok(Arc::new(window))
+}
+
+/// Where the app's desktop window keeps its frame: its data directory, when
+/// it chose a desktop window that remembers one.
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+fn frame_file<A: MorphApp>(mode: Mode) -> Option<std::path::PathBuf> {
+    let Mode::Desktop(desktop) = mode else {
+        return None;
+    };
+    if !desktop.remember_frame {
+        return None;
+    }
+    let (data, _) = crate::storage::desktop(A::APP_ID);
+    Some(data?.join(crate::window::FRAME_FILE))
+}
+
+/// The frame kept at the last run, if it is still wholly on a display (with
+/// its title bar) and at least the window's minimum size.
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+fn saved_frame(
+    event_loop: &ActiveEventLoop,
+    desktop: &crate::DesktopWindow,
+    frame_file: Option<&std::path::Path>,
+) -> Option<crate::window::SavedFrame> {
+    let text = std::fs::read_to_string(frame_file?).ok()?;
+    let frame = crate::window::SavedFrame::parse(&text)?;
+    let displays: Vec<_> = event_loop
+        .available_monitors()
+        .map(|monitor| {
+            let scale = monitor.scale_factor();
+            let position = monitor.position().to_logical::<f64>(scale);
+            let size = monitor.size().to_logical::<f64>(scale);
+            (position.x, position.y, size.width, size.height)
+        })
+        .collect();
+    let outer = crate::window::SavedFrame {
+        y: frame.y - TITLE_BAR,
+        height: frame.height + TITLE_BAR,
+        ..frame
+    };
+    if outer.fits(&displays, (desktop.min.0, desktop.min.1)) {
+        Some(frame)
+    } else {
+        log::info!("libmorph: the kept window frame no longer fits a display: not used");
+        None
+    }
 }
 
 /// The height of a standard title bar, in points, which the window's
@@ -597,6 +678,7 @@ impl<A: MorphApp> ApplicationHandler<Ready> for Handler<A> {
 
     /// The loop is ending for a reason of its own (e.g. Cmd-Q on macOS).
     fn exiting(&mut self, _event_loop: &ActiveEventLoop) {
+        self.save_frame();
         if let Some(shell) = self.shell.take() {
             shell.shutdown();
         }
@@ -711,18 +793,35 @@ impl<A: MorphApp> Handler<A> {
         }
     }
 
+    /// The surface and the context follow the window, and the app hears
+    /// the new size; a minimised window's zero size is not passed on.
+    fn resized(&mut self, size: (u32, u32)) {
+        let (Some(shell), Some(window)) = (&mut self.shell, &self.window) else {
+            return;
+        };
+        shell.resize(size);
+        place(&mut shell.ctx, window, size, self.mode);
+        if size.0 > 0 && size.1 > 0 {
+            shell.resized(crate::Resize::from_physical(
+                size,
+                window.scale_factor() as f32,
+            ));
+        }
+    }
+
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => self.shutdown(event_loop),
             WindowEvent::Resized(size) => {
-                let size = (size.width, size.height);
-                if let (Some(shell), Some(window)) = (&mut self.shell, &self.window) {
-                    shell.resize(size);
-                    place(&mut shell.ctx, window, size, self.mode);
-                }
+                self.resized((size.width, size.height));
                 // Minimising is reported as a resize on some desktops.
                 if let Some(minimized) = self.window.as_ref().and_then(|w| w.is_minimized()) {
                     self.occluded(event_loop, minimized);
+                }
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                if let Some(size) = self.window.as_ref().map(|window| window.inner_size()) {
+                    self.resized((size.width, size.height));
                 }
             }
             WindowEvent::Occluded(occluded) => self.occluded(event_loop, occluded),
