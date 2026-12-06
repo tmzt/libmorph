@@ -1,0 +1,24 @@
+[package]
+name = "libmorph-example-securestore-macos"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+publish = false
+description = "The securestore example as a macOS app bundle, through libmorph-build's macos_app"
+
+# examples/securestore.rs itself, as this package's binary, so the bundle
+# runs the same app (and the same Keychain service, libmorph.securestore)
+# as `cargo run --example securestore --features secure-store`.
+[[bin]]
+name = "securestore"
+path = "../../securestore.rs"
+
+[dependencies]
+libmorph = { path = "../../..", features = ["secure-store"] }
+log = "0.4"
+env_logger = "0.11"
+zeroize = { version = "1.8", features = ["derive"] }
+
+# Writes target/<profile>/macos/securestore/ for libmorph-bundle.
+[build-dependencies]
+libmorph-build = { path = "../../../crates/libmorph-build" }
