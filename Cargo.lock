@@ -1100,7 +1100,6 @@ checksum = "ce5d3ddc6d3fa000eb1536d85e147bfe31aacaba692ed6a876f95cb7c855be78"
 [[package]]
 name = "libdevice"
 version = "0.1.5"
-source = "git+https://github.com/tmzt/libdevice?tag=v0.1.5#f04ca607c56cb96fc546561264a6a213ae0f32d2"
 dependencies = [
  "libc",
  "libkeychain",
@@ -1191,7 +1190,7 @@ dependencies = [
 
 [[package]]
 name = "libmorph-build"
-version = "0.5.6"
+version = "0.5.7"
 dependencies = [
  "image",
  "libmobile",
@@ -3364,3 +3363,7 @@ name = "zlib-rs"
 version = "0.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
+
+[[patch.unused]]
+name = "libmobile"
+version = "0.5.7"
