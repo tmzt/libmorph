@@ -2409,3 +2409,32 @@ and decision 2's `remember_frame`). Small departures and notes:
   minimum), and reopened at the same place and size after ⌘Q; a frame
   set off every display was not used. Drawing during a mouse drag of the
   corner was not checked here: System Events resizes in one step.
+
+## 2026-12-06 12:32 EST — Desktop apps, step 3: scrolling, the right button and cursors; departures
+
+Plan: `docs/design/20261205_01_DESKTOP_APPS_PLAN.md`, step 3 (decision 5).
+Small departures and notes:
+
+- `on_scroll(ctx, dx, dy, phase)` takes the existing `TouchPhase` as its
+  phase rather than a new type: a trackpad gesture runs `Started`,
+  `Moved`, `Ended`, its momentum follows as `Moved`, and a wheel's notch
+  is `Moved`. `dx` and `dy` are physical pixels, positive when the
+  content should move right and down (winit's sign); a wheel that counts
+  lines gives 40 points a line.
+- `on_secondary_click(ctx, x, y)` comes on the right button's press, at
+  the cursor's last position.
+- Both come only in a desktop window. In the emulated device trackpad
+  fingers stay touches and the right button stays unused, as before.
+- `ctx.set_cursor(Cursor)` is on every target and kept in the context,
+  with `ctx.cursor()` to read it back; the winit runner shows it after
+  each event when it changed, in any winit window. `Cursor` is
+  `#[non_exhaustive]`: `Arrow` (the default), `Hand`, `Text`,
+  `ResizeHorizontal`, `ResizeVertical`.
+- The new example is `examples/desktop.rs` (`required-features =
+  ["desktop"]`), a Compact window.
+- Checked on the Mac mini with synthetic events (CGEvent): three wheel
+  notches of 3 lines moved the list 120 points each, 120 pixels moved it
+  120, 2 lines back moved it 80; moving onto the button set `Hand` and
+  off it `Arrow`; a right click and a left click on the button reached
+  the app. The cursor's shape on screen was not seen here: this
+  session's screen captures show only the desktop picture.
