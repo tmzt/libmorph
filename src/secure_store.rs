@@ -293,8 +293,30 @@ pub(crate) fn namespace(id: &str) -> String {
     } else {
         id.to_owned()
     };
-    let id: String = id
-        .chars()
+    format!("libmorph.{}", clean(&id, MAX_NAME_LEN - "libmorph.".len()))
+}
+
+/// The app's namespace: [`MorphApp::KEY_NAMESPACE`](crate::MorphApp::KEY_NAMESPACE)
+/// cleaned, or, when it is empty, [`namespace`] of `id`.
+#[cfg_attr(
+    not(all(
+        feature = "secure-store",
+        any(target_os = "android", target_os = "macos")
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn app_namespace(key_namespace: &str, id: &str) -> String {
+    if key_namespace.is_empty() {
+        namespace(id)
+    } else {
+        clean(key_namespace, MAX_NAME_LEN)
+    }
+}
+
+/// `name` with characters outside `[A-Za-z0-9._-]` replaced by `_`, cut
+/// to `max` characters.
+fn clean(name: &str, max: usize) -> String {
+    name.chars()
         .map(|c| {
             if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') {
                 c
@@ -302,9 +324,8 @@ pub(crate) fn namespace(id: &str) -> String {
                 '_'
             }
         })
-        .take(MAX_NAME_LEN - "libmorph.".len())
-        .collect();
-    format!("libmorph.{id}")
+        .take(max)
+        .collect()
 }
 
 #[cfg(target_os = "android")]
@@ -353,6 +374,18 @@ mod tests {
         assert_eq!(namespace("a b/c"), "libmorph.a_b_c");
         assert_eq!(namespace(&"x".repeat(100)).len(), MAX_NAME_LEN);
         assert!(namespace("").starts_with("libmorph."));
+    }
+
+    #[test]
+    fn app_namespace_set_or_default() {
+        assert_eq!(app_namespace("", "handlr"), "libmorph.handlr");
+        assert_eq!(
+            app_namespace("dev.flankr.companion", "flankr-companion"),
+            "dev.flankr.companion"
+        );
+        assert_eq!(app_namespace("a b/c", "x"), "a_b_c");
+        assert_eq!(app_namespace(&"y".repeat(100), "x").len(), MAX_NAME_LEN);
+        assert!(!app_namespace("dev.example.app", "").contains("libmorph"));
     }
 
     #[cfg(all(script_runner, feature = "secure-store"))]

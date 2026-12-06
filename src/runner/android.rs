@@ -246,8 +246,9 @@ impl<A: MorphApp> Adapter<A> {
         #[cfg(feature = "secure-store")]
         {
             ctx.secure_store = Some(crate::SecureStore::android());
-            ctx.key_store =
-                crate::Vault::named(&crate::secure_store::namespace(A::SECURE_STORE_ID)).ok();
+            let namespace =
+                crate::secure_store::app_namespace(A::KEY_NAMESPACE, A::SECURE_STORE_ID);
+            ctx.key_store = crate::Vault::named(&namespace).ok();
         }
         ctx.pipeline_cache = match (&ctx.device, ctx.data_dir.as_deref()) {
             (Some(opened), Some(dir)) => {

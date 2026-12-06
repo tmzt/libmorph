@@ -155,11 +155,24 @@ pub trait MorphApp: Sized + 'static {
     /// offers it.
     const SRGB_SURFACE: bool = true;
 
-    /// On macOS, the Keychain service of
-    /// [`MorphContext::secure_store`](crate::MorphContext::secure_store) is
+    /// The default namespace of the app's stored items is
     /// `libmorph.<SECURE_STORE_ID>`; empty (the default) uses the
-    /// executable's file stem. Unused elsewhere.
+    /// executable's file stem. On macOS it is the Keychain service of
+    /// [`MorphContext::secure_store`](crate::MorphContext::secure_store),
+    /// and `<namespace>.keys` that of
+    /// [`MorphContext::key_store`](crate::MorphContext::key_store); on
+    /// Android it names the key store only. [`Self::KEY_NAMESPACE`]
+    /// replaces it.
     const SECURE_STORE_ID: &'static str = "";
+
+    /// The namespace of the app's stored items in full, in place of
+    /// `libmorph.<SECURE_STORE_ID>`, such as the app's bundle ID. On macOS
+    /// it is what the Keychain shows the user: the secure store's service
+    /// and, with `.keys`, the key store's. Characters outside
+    /// `[A-Za-z0-9._-]` become `_`. Empty (the default) keeps
+    /// `libmorph.<SECURE_STORE_ID>`. Items stored under one namespace are
+    /// not found under another: changing it starts the stores empty.
+    const KEY_NAMESPACE: &'static str = "";
 
     /// The app's directory name on the desktop, for
     /// [`MorphContext::data_dir`] and [`cache_dir`](MorphContext::cache_dir):

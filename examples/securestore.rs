@@ -1,7 +1,7 @@
 //! Counts launches in the secure store (`ctx.secure_store()`, feature
 //! `secure-store`): on macOS in the login Keychain (service
-//! `libmorph.securestore`), on Android in libmobile's Keystore-sealed
-//! blobs (see `examples/android/`).
+//! `dev.highbay.libmorph.example.securestore`, its `KEY_NAMESPACE`), on
+//! Android in libmobile's Keystore-sealed blobs (see `examples/android/`).
 //!
 //! * At start it logs where the secrets are kept (`protection()`), reads
 //!   blob `counter` (a little-endian `u64`), logs it, and writes it back plus
@@ -20,7 +20,7 @@
 //!
 //! ```text
 //! cargo run --example securestore --features secure-store
-//! security find-generic-password -s libmorph.securestore -a counter
+//! security find-generic-password -s dev.highbay.libmorph.example.securestore -a counter
 //! ```
 
 use std::time::Duration;
@@ -99,6 +99,8 @@ fn read_unlocked_only(store: &SecureStore, when: &str) {
 
 impl MorphApp for SecureStoreApp {
     const SECURE_STORE_ID: &'static str = "securestore";
+    // The name the Keychain shows: the app's own, not libmorph's.
+    const KEY_NAMESPACE: &'static str = "dev.highbay.libmorph.example.securestore";
 
     fn init(ctx: &mut MorphContext) -> Self {
         match ctx.key_store() {

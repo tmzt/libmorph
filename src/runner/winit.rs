@@ -486,7 +486,8 @@ impl<A: MorphApp> Handler<A> {
         }
         #[cfg(all(target_os = "macos", feature = "secure-store"))]
         {
-            let namespace = crate::secure_store::namespace(A::SECURE_STORE_ID);
+            let namespace =
+                crate::secure_store::app_namespace(A::KEY_NAMESPACE, A::SECURE_STORE_ID);
             ctx.secure_store = Some(crate::SecureStore::keychain(&namespace));
             ctx.key_store = crate::Vault::named(&namespace).ok();
         }
