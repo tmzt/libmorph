@@ -708,3 +708,32 @@ else is additive.
   semver-compatible. libmobile's key store now builds on libkeychain 0.1.1,
   which libmorph-build does not use; the `libmorph_build::gradle` re-export
   and this crate's public API are unchanged.
+
+## libmorph 0.11.1 — 2026-12-05 (tag `v0.11.1`)
+
+libdevice and libmobile on libkeychain 0.1.1, and libkeychain's key-vault
+traits over libmorph's stores (plan
+`docs/design/20261205_02_DESKTOP_KEYCHAIN_PLAN.md`, step 1). Additive.
+
+- libdevice 0.1.4 → 0.1.5 (tag `v0.1.5`) and libmobile 0.5.5 → 0.5.6
+  (revision `a8d8af9`), together, both semver-compatible: through the
+  `key_store` re-export, `SecretKey`, `SealToken`, `KeyStoreError`, the
+  flags and `MAX_NAME_LEN` are now libkeychain's (`libkeychain::engine`),
+  with the same items and signatures, and `Vault` implements
+  `libkeychain::engine::Backend`. Stored keys and blobs read unchanged.
+- Added: the feature `key-vault` (enables `secure-store`), with the
+  dependency libkeychain 0.1.1 (git, tag `v0.1.1`, the copy libdevice and
+  libmobile pin):
+  - the module `key_vault`, re-exporting libkeychain's `KeyVault`,
+    `BlobStore`, `NoiseKey`, `VaultError`, `with_key`, `check_name`,
+    `MAX_NAME_LEN`, `NoiseSecret` and `MemoryVault` (`libkeychain::vault`)
+    and `NoiseKind`, `X25519`, `EngineVault` and `vault_error`
+    (`libkeychain::adapter`);
+  - `MorphContext::key_vault::<K: NoiseKind>() ->
+    Option<EngineVault<K, Vault>>`: X25519 keys of the app's kind in the
+    same vault as `key_store()`, so a key made through either reads
+    through the other;
+  - `MorphContext::blob_store() -> Option<SecureStore>`, and
+    `SecureStore` implements `key_vault::BlobStore` (`InvalidName`,
+    `DeviceLocked`, `Corrupt` and `Platform` one for one, other errors as
+    `Platform` with their text).
