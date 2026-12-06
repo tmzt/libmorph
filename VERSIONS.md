@@ -835,3 +835,16 @@ strictly additive, so a minor bump:
   `MorphApp::on_window_closed`. `SavedFrame` is public
   (`#[non_exhaustive]`, `new(x, y, width, height)`). macOS adds no tabs
   of its own, and the Window menu lists every window.
+
+## libmorph 0.13.1 — 2026-12-06 (tag `v0.13.1`)
+
+The app's own name for its stored items (plan
+`docs/design/20261205_02_DESKTOP_KEYCHAIN_PLAN.md`, step 7). Additive, so a
+patch bump:
+
+- Added: `MorphApp::KEY_NAMESPACE`, a provided constant, empty by default.
+  When set, it is the namespace of the secure store and key store in
+  place of `libmorph.<SECURE_STORE_ID>`: on macOS the Keychain services
+  `<KEY_NAMESPACE>` and `<KEY_NAMESPACE>.keys`, on Android the key store's
+  vault. Characters outside `[A-Za-z0-9._-]` become `_`. Items stored
+  under the default are not moved: setting it starts the stores empty.
