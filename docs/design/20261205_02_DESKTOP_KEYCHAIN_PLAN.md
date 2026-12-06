@@ -206,3 +206,12 @@ The bundle (decision 5), the script (decision 6) and steps 3 and 4 stay.
    `ctx.key_vault::<FlankrNoise>()` and `ctx.blob_store()` in place of
    `MorphVault` and `MorphBlobStore`; **Done when:** as before, the S23
    and the Mac reconnect with the keys they already have.
+
+## Amendment — 2026-12-05 20:10 EST: approved by the owner
+
+The owner approved this plan on 2026-12-05 ("approve the libmorph
+keychain plan"), as amended at 18:40 EST. It stays `Draft` until its
+first implementing commit, which sets `In implementation` and makes it
+immutable. Nothing else in it changes. For its step 1, libdevice 0.1.5
+and libmobile 0.5.6 are released, both on libkeychain 0.1.1 (tag
+`v0.1.1`).
