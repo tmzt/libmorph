@@ -2332,3 +2332,26 @@ Plan: `docs/design/20261205_02_DESKTOP_KEYCHAIN_PLAN.md`, step 3
 - Apple's bundle ids do not allow `_`, so `macos_app` turns each `_` of an
   Android application id into `-`. `LSMinimumSystemVersion` defaults to
   `MACOSX_DEPLOYMENT_TARGET`, else 11.0.
+
+## 2026-12-05 20:31 EST — Desktop keychain, step 4: scripts/macos.sh; departures
+
+Plan: `docs/design/20261205_02_DESKTOP_KEYCHAIN_PLAN.md`, step 4
+(decision 6). Small departures and notes:
+
+- The package and binary are `PACKAGE` and `BINARY` at the top of the
+  script (the `securestore` example's); an app copies the script and sets
+  them, as flankr set `APP_ID` in its copy of `android.sh`.
+- `libmorph-bundle` is built from this workspace by default; an app's copy
+  points `LIBMORPH_BUNDLE` at one installed with `cargo install --git
+  https://github.com/tmzt/libmorph --tag libmorph-build-v<version>
+  libmorph-build`.
+- cargo runs with `--manifest-path` from the caller's directory, not
+  after a `cd`, so a `.cargo/config.toml` applies only when the script is
+  run from inside the tree. The bundle's directory follows
+  `cargo metadata`'s target directory and a `--target` among the extra
+  cargo args.
+- After signing, `codesign --verify --strict` checks the bundle. With
+  `--open`, `open --stdout/--stderr` sends the app's log to
+  `target/<profile>/<binary>.log`, since an app opened from Finder has no
+  terminal.
+- libmorph-build is not changed by this step.
