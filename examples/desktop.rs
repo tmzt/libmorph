@@ -369,6 +369,11 @@ impl MorphApp for DesktopDemo {
             ctx.start_text_input("", &TextInputOptions::default());
             log::info!("text input started");
         }
+        // Android has one window per app (plan 20261206_01, decision 4).
+        #[cfg(not(feature = "desktop"))]
+        if key == Key::Character('n') && !modifiers.command {
+            log::info!("only one window here");
+        }
         #[cfg(feature = "desktop")]
         if key == Key::Character('n') && !modifiers.command {
             let desktop = libmorph::DesktopWindow::new(libmorph::WindowSize::Compact);
