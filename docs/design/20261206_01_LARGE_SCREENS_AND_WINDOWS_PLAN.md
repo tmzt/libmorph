@@ -1,7 +1,7 @@
 ---
 title: Large Android screens, keyboards and mice, and several desktop windows
 date: 2026-12-06
-status: In implementation
+status: Implemented
 covers:
   - "Android tablets and other large windows (split screen, pop-up
     windows, DeX): `on_resize` on Android, as a desktop window has it"
@@ -164,3 +164,21 @@ Implementation has started: steps 1 to 4 are in the commit that adds
 this amendment. The document is now immutable, and changes only on the
 owner's explicit instruction. Departures needed on the way are recorded
 in `CHANGES.md`.
+
+## Amendment — 2026-12-06 16:53 EST: implemented
+
+Every step is done and its **Done when:** holds. The plan is
+`Implemented` and stays frozen. Evidence is in `out/large-screens/LOG.md`
+(steps 1 to 3 on a Galaxy Tab S9+ with its keyboard cover's touchpad,
+step 4 on the Mac mini).
+
+- Step 1 (`on_resize` on Android): 5a18dd5 (libmobile 0.5.8), 83318cc.
+- Step 2 (keys): 5a18dd5, 83318cc.
+- Step 3 (mouse and touchpad): 83318cc, d093491 and 1ecdb5e (the example
+  on Android), 93bb20b (the pointer's shape: hovers passed on to Android).
+- Step 4 (several windows): 83318cc, 50b1d1f (the Window menu lists the
+  first window; the example scrolls each window on its own), 4d67834.
+- Step 5 (the release): 3a79080 (libmorph-build 0.5.8, tag
+  `libmorph-build-v0.5.8`), 1485b8b (libmorph 0.13.0, tag `v0.13.0`),
+  both pushed.
+- Departures: d06ff46 (`CHANGES.md`).
