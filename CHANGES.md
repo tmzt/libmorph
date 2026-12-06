@@ -2265,3 +2265,13 @@ no example script was added; the tests (`tests/script_compare.rs`) are the
 worked example, since a golden needs an app that draws something known.
 Step 1: the plan's status change and amendment missed the code commit and
 followed it in `2092b1d` and `bbf1f74`.
+
+## 2026-12-05 20:12 EST — Desktop keychain: libkeychain's vaults, and macOS app bundles
+
+Plan: `docs/design/20261205_02_DESKTOP_KEYCHAIN_PLAN.md`, as amended at
+18:40 EST, approved by the owner. libmorph moves to libdevice 0.1.5 and
+libmobile 0.5.6 together (both on libkeychain 0.1.1), and a `key-vault`
+feature gives apps libkeychain's `KeyVault` and `BlobStore` over
+libmorph's key store and secure store. Then a macOS `.app` bundle from
+libmorph-build (`macos_app`, `libmorph-bundle`) and `scripts/macos.sh`
+to build, sign ad hoc and open it. Work is on the branch `keychain`.
