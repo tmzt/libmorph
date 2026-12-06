@@ -308,6 +308,12 @@ impl MorphApp for DesktopDemo {
     }
 
     fn on_resize(&mut self, ctx: &mut MorphContext, size: Resize) {
+        log::info!(
+            "resized to {}x{} at {}",
+            size.width,
+            size.height,
+            size.scale_factor
+        );
         self.scale = size.scale_factor;
         self.clamp(ctx.surface_size().1);
     }
