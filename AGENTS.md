@@ -299,6 +299,7 @@ of them per commit:
 | `examples/android/securestore` | `libmorph-example-securestore-android` |
 | `examples/android/urlopen` | `libmorph-example-urlopen-android` |
 | `examples/android/background` | `libmorph-example-background-android` |
+| `examples/macos/securestore` | `libmorph-example-securestore-macos` |
 
 The root `Cargo.toml` is both `libmorph`'s manifest and the workspace
 manifest. A change to its `[package]`, `[features]`, `[dependencies]` or

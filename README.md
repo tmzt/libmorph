@@ -447,6 +447,13 @@ Android on GL), which is what `cache` takes when nothing is cached.
 
   Copy `icon/android/res/` into the app's resources until libmorph-build
   generates icons itself.
+- `scripts/macos.sh [--open] [--release] [-- <cargo args>]`: builds the
+  `securestore` example (`examples/macos/securestore`), makes it a macOS
+  `.app` with libmorph-build's `libmorph-bundle` (from the bundle its build
+  script describes with `libmorph_build::macos_app`), signs it with
+  `$LIBMORPH_SIGN_IDENTITY` or ad hoc, and with `--open` opens it as Finder
+  would, logging to `target/<profile>/securestore.log`. An app copies the
+  script and sets `PACKAGE` and `BINARY` in it.
 
 ## Development
 

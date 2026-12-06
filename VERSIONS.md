@@ -737,3 +737,21 @@ traits over libmorph's stores (plan
     `SecureStore` implements `key_vault::BlobStore` (`InvalidName`,
     `DeviceLocked`, `Corrupt` and `Platform` one for one, other errors as
     `Platform` with their text).
+
+## libmorph-build 0.5.7 — 2026-12-06 (tag `libmorph-build-v0.5.7`)
+
+macOS app bundles (plan `docs/design/20261205_02_DESKTOP_KEYCHAIN_PLAN.md`,
+step 3). Additive.
+
+- Added: `macos_app(bundle_id) -> macos::MacApp`, the desktop counterpart
+  of `gradle_project`, and the module `macos`: `MacApp` (`new`, `name`,
+  `binary`, `minimum_macos`, `url_scheme`, `icon_png`, `generate`), which
+  from the app's build script writes the bundle's `Info.plist`, `.icns`
+  and name to `target/<profile>/macos/<binary>/` on a macOS target and
+  does nothing elsewhere; `assemble(target_dir, binary)`, which makes
+  `target/<profile>/<Name>.app` from that and the built executable; and
+  `DEFAULT_MINIMUM_MACOS` (`"11.0"`).
+- Added: the binary `libmorph-bundle <target dir> <binary>`, which runs
+  `macos::assemble` and prints the bundle's path.
+- The dependency `image` 0.25 (PNG only), the version libmobile's `icons`
+  already builds.

@@ -2303,3 +2303,55 @@ amended at 18:40 EST. Small departures and notes:
   of the tree with an empty `CARGO_HOME`, `GIT_CONFIG_GLOBAL=/dev/null`,
   `GIT_CONFIG_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0` and no SSH agent or
   GitHub token resolves libdevice, libmobile and libkeychain from GitHub.
+
+## 2026-12-05 20:28 EST — Desktop keychain, step 3: the macOS bundle; departures
+
+Plan: `docs/design/20261205_02_DESKTOP_KEYCHAIN_PLAN.md`, step 3
+(decision 5). Small departures and notes:
+
+- The `securestore` example is bundled from a new package,
+  `examples/macos/securestore` (`libmorph-example-securestore-macos`),
+  whose binary is `examples/securestore.rs` itself and whose build script
+  calls `macos_app`. libmorph's own examples share libmorph's `build.rs`,
+  which every app depending on libmorph runs, so the bundle cannot be
+  described there. The binary keeps the name `securestore`, so the bundle
+  uses the same Keychain service (`libmorph.securestore`) and data
+  directory as `cargo run --example securestore`.
+- The bundling is public as `libmorph_build::macos::assemble`, which the
+  `libmorph-bundle` binary runs; a binary can only call its crate's public
+  API.
+- The build script stages the bundle in `target/<profile>/macos/<binary>/`
+  (`Contents/Info.plist`, `Contents/Resources/<binary>.icns`, and a `name`
+  file); `libmorph-bundle` copies it and the executable into
+  `target/<profile>/<Name>.app`, replacing any earlier bundle.
+- The icon is given as a PNG path (`MacApp::icon_png`), the same master an
+  Android build gives `gradle::Icon::png`, rather than a `gradle::Icon`,
+  whose fields are libmobile's own. It is used as drawn, with no Android
+  mask or background, in ten PNG entries from 16 to 1024 px. The
+  `securestore` example has no icon, as on Android.
+- Apple's bundle ids do not allow `_`, so `macos_app` turns each `_` of an
+  Android application id into `-`. `LSMinimumSystemVersion` defaults to
+  `MACOSX_DEPLOYMENT_TARGET`, else 11.0.
+
+## 2026-12-05 20:31 EST — Desktop keychain, step 4: scripts/macos.sh; departures
+
+Plan: `docs/design/20261205_02_DESKTOP_KEYCHAIN_PLAN.md`, step 4
+(decision 6). Small departures and notes:
+
+- The package and binary are `PACKAGE` and `BINARY` at the top of the
+  script (the `securestore` example's); an app copies the script and sets
+  them, as flankr set `APP_ID` in its copy of `android.sh`.
+- `libmorph-bundle` is built from this workspace by default; an app's copy
+  points `LIBMORPH_BUNDLE` at one installed with `cargo install --git
+  https://github.com/tmzt/libmorph --tag libmorph-build-v<version>
+  libmorph-build`.
+- cargo runs with `--manifest-path` from the caller's directory, not
+  after a `cd`, so a `.cargo/config.toml` applies only when the script is
+  run from inside the tree. The bundle's directory follows
+  `cargo metadata`'s target directory and a `--target` among the extra
+  cargo args.
+- After signing, `codesign --verify --strict` checks the bundle. With
+  `--open`, `open --stdout/--stderr` sends the app's log to
+  `target/<profile>/<binary>.log`, since an app opened from Finder has no
+  terminal.
+- libmorph-build is not changed by this step.
