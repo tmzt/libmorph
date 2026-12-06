@@ -2438,3 +2438,47 @@ Small departures and notes:
   off it `Arrow`; a right click and a left click on the button reached
   the app. The cursor's shape on screen was not seen here: this
   session's screen captures show only the desktop picture.
+
+## 2026-12-06 12:38 EST — Desktop apps, step 4: the standard macOS menus; departures
+
+Plan: `docs/design/20261205_01_DESKTOP_APPS_PLAN.md`, step 4 (decision 6
+as amended at 12:20 EST), and decision 5's modifiers. Small departures
+and notes:
+
+- The app menu also has Services, as winit's default menu and every
+  standard Mac app do. A desktop window's event loop is built with
+  winit's default menu off, and libmorph installs its own after each
+  event in which `ctx.menus()` changed (and once at the start). The
+  emulated window keeps winit's default menu.
+- `Menus` has getters (`settings()`, `window_list()`, `edit_menu()`)
+  beside the amendment's `enable_*` and `disable_*`. `ctx.menus()`,
+  `Menus`, `StandardItem` and `on_menu` are on every target, as
+  `on_scroll` is; outside a desktop window on macOS they do nothing.
+- Item titles use the app's name from `NSRunningApplication`: the
+  bundle's name when run from an .app, else the process's. The desktop
+  window's title uses the same name.
+- Settings and the Edit items go to a small Objective-C target
+  (`LibmorphMenuTarget`) that queues them; the runner delivers them after
+  the event in which they were chosen. With the Edit menu on, ⌘Z, ⇧⌘Z,
+  ⌘X, ⌘C, ⌘V and ⌘A are its key equivalents and take the same path.
+- Decision 5 says keys reach `on_key` "with the modifiers". `on_key`'s
+  signature is not changed, which would break every app: the modifiers
+  are read with a new `ctx.modifiers()` (`Modifiers { shift, control,
+  alt, command }`, `#[non_exhaustive]`), kept from winit's
+  `ModifiersChanged` in every winit window.
+- While text input is active, a key with ⌘ held no longer types its
+  letter: ⌘V appends the clipboard's text, ⌘C copies the whole text, ⌘X
+  copies and clears it, and other ⌘ keys do nothing. Before this, ⌘V
+  typed a "v". Outside text input, an Edit item reaches `on_key` as its
+  letter with `ctx.modifiers().command` set (and `shift` for Redo).
+- Checked on the Mac mini through System Events with the `desktop`
+  example: the menu bar was desktop, Edit, Window; Settings… reached
+  `on_menu` by click and by ⌘,; Edit › Copy reached `on_key` as `c`
+  with command; in the text field Edit › Paste and ⌘V appended the
+  clipboard, Edit › Copy copied the text and ⌘X cut it; ⇧⌘Z reached
+  `on_key` as `z` with command and shift; ⌘M minimised; Quit from the
+  menu and ⌘Q quit. The `touch` example, which turns nothing on, had only
+  the app menu without Settings, and About opened the About panel.
+  Plain keystrokes sent right after a scripted menu click were sometimes
+  lost; with a click or key in the window first they all arrived, so
+  this was taken to be System Events' clicks, not the app.
