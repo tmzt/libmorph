@@ -8,4 +8,4 @@ repository = "https://github.com/tmzt/libmorph"
 
 [dependencies]
 # `icons`: gradle::Icon and Project::icon (host-only; this crate is a
-libmobile = { git = "https://github.com/tmzt/libmobile", rev = "fb5aaabcd1d35959e53febe45ddf3c850aee844c", features = ["icons"] }
+libmobile = { git = "https://github.com/tmzt/libmobile", rev = "a8d8af99d346f647cb1733bb412e33f665a9624f", features = ["icons"] }

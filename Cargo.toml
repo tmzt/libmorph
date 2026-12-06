@@ -89,20 +89,20 @@ secure-store = ["libdevice/secure-store"]
 script = ["dep:png", "dep:crc32fast", "libdevice/test-vault"]
 
 [dependencies]
-libdevice = { git = "https://github.com/tmzt/libdevice", tag = "v0.1.4" }
+libdevice = { git = "https://github.com/tmzt/libdevice", tag = "v0.1.5" }
 log = "0.4"
 web-time = "1"
 wgpu = "30.0.1"
 # Its platform-free types (`SafeArea`, `Insets`) build on any host; the
 # runtime is Android-only.
-libmobile = { git = "https://github.com/tmzt/libmobile", rev = "fb5aaabcd1d35959e53febe45ddf3c850aee844c", optional = true }
+libmobile = { git = "https://github.com/tmzt/libmobile", rev = "a8d8af99d346f647cb1733bb412e33f665a9624f", optional = true }
 # `system_events::subscribe_tokio` (feature `tokio`): an unbounded channel only.
 tokio = { version = "1", default-features = false, features = ["sync"], optional = true }
 
 # The host copy, for `libmobile::gradle::forward_metadata` in build.rs.
 # `dep:libmobile` (the `mobile` feature) enables it with the normal one.
 [build-dependencies]
-libmobile = { git = "https://github.com/tmzt/libmobile", rev = "fb5aaabcd1d35959e53febe45ddf3c850aee844c", optional = true }
+libmobile = { git = "https://github.com/tmzt/libmobile", rev = "a8d8af99d346f647cb1733bb412e33f665a9624f", optional = true }
 
 [target.'cfg(not(target_os = "android"))'.dependencies]
 winit = "0.30.13"
@@ -114,7 +114,7 @@ pollster = "0.4"
 
 [target.'cfg(not(any(target_os = "android", target_arch = "wasm32")))'.dependencies]
 # `libmorph::disk` on the desktop: libdevice's `disk_space::space`, always on.
-libdevice = { git = "https://github.com/tmzt/libdevice", tag = "v0.1.4", features = ["disk-space"] }
+libdevice = { git = "https://github.com/tmzt/libdevice", tag = "v0.1.5", features = ["disk-space"] }
 png = { version = "0.18.1", optional = true }
 # png's own chunk CRC crate, named for the manifest's pixel CRC.
 crc32fast = { version = "1.5", optional = true }
@@ -124,7 +124,7 @@ crc32fast = { version = "1.5", optional = true }
 # `MorphContext::open_link`: libdevice's NSWorkspace opener,
 # `MorphContext::clipboard_text`: its NSPasteboard reader, and
 # `libmorph::disk`'s `disk_space::space`, all always on.
-libdevice = { git = "https://github.com/tmzt/libdevice", tag = "v0.1.4", features = ["open-link", "clipboard", "disk-space"] }
+libdevice = { git = "https://github.com/tmzt/libdevice", tag = "v0.1.5", features = ["open-link", "clipboard", "disk-space"] }
 objc2 = "0.5.2"
 objc2-foundation = { version = "0.2.2", features = ["NSEnumerator", "NSGeometry", "NSSet"] }
 objc2-app-kit = { version = "0.2.2", features = [

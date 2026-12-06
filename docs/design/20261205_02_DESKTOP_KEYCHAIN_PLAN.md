@@ -1,7 +1,7 @@
 ---
 title: libhardline's vault traits on libmorph's key store, and macOS app bundles through libmorph-build and a script
 date: 2026-12-05
-status: Draft
+status: In implementation
 covers:
   - "libmorph's key store and secure store as libhardline's `KeyVault` and
     `BlobStore`, so an app on the desktop (and on Android) needs no adapter
@@ -215,3 +215,9 @@ first implementing commit, which sets `In implementation` and makes it
 immutable. Nothing else in it changes. For its step 1, libdevice 0.1.5
 and libmobile 0.5.6 are released, both on libkeychain 0.1.1 (tag
 `v0.1.1`).
+
+## Amendment — 2026-12-05 20:12 EST: implementation started, and this document is now immutable
+
+The owner, 2026-12-05: "yes, start it in a subagent". Implementation
+starts with step 1, on the branch `keychain`. From now on this document
+changes only by amendments, on the owner's explicit instruction.
