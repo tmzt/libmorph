@@ -1140,8 +1140,7 @@ checksum = "b6d2cec3eae94f9f509c767b45932f1ada8350c4bdb85af2fcab4a3c14807981"
 
 [[package]]
 name = "libmobile"
-version = "0.5.6"
-source = "git+https://github.com/tmzt/libmobile?rev=a8d8af99d346f647cb1733bb412e33f665a9624f#a8d8af99d346f647cb1733bb412e33f665a9624f"
+version = "0.5.8"
 dependencies = [
  "android-activity",
  "cpal",
@@ -3363,7 +3362,3 @@ name = "zlib-rs"
 version = "0.6.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b268e58e7c693d7c271f93ffc4ba3b380412554231c85bf61ca7af91042a4112"
-
-[[patch.unused]]
-name = "libmobile"
-version = "0.5.7"
