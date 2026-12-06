@@ -2539,3 +2539,27 @@ Mac mini. Small departures, each needed to make the plan work:
 - **Step 4:** another window's frame does not run `update`; only the
   frames of the focused window (else the main one) do, so `update` runs
   once a frame however many windows are open.
+
+## 2026-12-06 17:52 EST — Desktop keychain, steps 6 and 7: departures
+
+Plan: `docs/design/20261205_02_DESKTOP_KEYCHAIN_PLAN.md` (the 15:05, 17:39
+and 17:42 EST amendments).
+
+- **Step 6, the key's partition list.** After importing the identity,
+  `scripts/macos.sh` also runs `security set-key-partition-list -S
+  apple-tool:,apple:,codesign: -s -l <name>`, which asks for the login
+  password in the terminal. Without it, codesign failed with
+  `errSecInternalComponent` once the Keychain had relocked.
+- **Step 6, where signing runs.** codesign could use the identity only
+  from the owner's own shell. Commands run by an agent got
+  `errSecInternalComponent`, even with the Keychain unlocked and outside
+  the sandbox. An agent builds and bundles; the owner runs the signing.
+- **Step 6, checked so far** with the identity `flankr development`, not
+  `libmorph development`: the securestore example signs
+  (`Authority=flankr development`). Making `libmorph development`,
+  `--regenerate-signing-key`, and a rebuild without a Keychain dialog are
+  still to check.
+- **Step 7.** Checked: the securestore example, with `KEY_NAMESPACE` set,
+  keeps `counter` and `device` under
+  `dev.highbay.libmorph.example.securestore` and `….keys`, with no
+  "libmorph" in any service or account.
