@@ -162,3 +162,9 @@ ordinary window instead, with a basic menu on macOS.
    `on_menu`; Quit and Hide work; Copy and Paste reach a text field.
 5. **Scripts.** Decision 7. **Done when:** a script resizes the example's
    window and chooses a menu item, and its screenshots show both.
+
+## Amendment — 2026-12-06 12:06 EST: approved by the owner
+
+The owner approved this plan on 2026-12-06 ("yes and build it"). It
+stays `Draft` until its first implementing commit, which sets
+`In implementation` and makes it immutable. Nothing else in it changes.
