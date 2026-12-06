@@ -755,3 +755,41 @@ step 3). Additive.
   `macos::assemble` and prints the bundle's path.
 - The dependency `image` 0.25 (PNG only), the version libmobile's `icons`
   already builds.
+
+## libmorph 0.12.0 — 2026-12-06 (tag `v0.12.0`)
+
+Desktop apps (plan `docs/design/20261205_01_DESKTOP_APPS_PLAN.md`).
+Not strictly additive, so a minor bump:
+
+- Changed: `resize` is now a built-in script verb, so a script's
+  `resize` line no longer reaches `MorphApp::on_script`. An app with its
+  own `resize` verb must rename it.
+- Added: the feature `desktop`, and under it:
+  - `run_with::<A>(Launch)` (not on Android), which starts the app in the
+    window the `Launch` chooses; `Launch` (`#[non_exhaustive]`, `new`,
+    `Default`, the field `window`); `Window` (`#[non_exhaustive]`:
+    `Emulated`, `Desktop(DesktopWindow)`); `DesktopWindow` (`new(size)`,
+    the fields `size`, `min`, `resizable` and `remember_frame`); and
+    `WindowSize` (`#[non_exhaustive]`: `Standard`, `Compact`, `Large`,
+    `Logical(w, h)`, `Fraction(f)`). On macOS a desktop window is a
+    resizable window of that size with the app's name as its title and
+    its frame kept between runs; elsewhere it falls back to the emulated
+    device.
+  - `script::run_with::<A>(script, run, launch)`: a scripted run in a
+    desktop window, at its size in points with no emulated device.
+  - The command-line option `--morph-window <kind>`.
+- Added: `Resize` (`#[non_exhaustive]`: `width`, `height`,
+  `scale_factor`; `from_physical`) and the provided `MorphApp` methods
+  `on_resize`, `on_scroll(dx, dy, phase)`, `on_secondary_click(x, y)` and
+  `on_menu(StandardItem)`.
+- Added: `Cursor` (`#[non_exhaustive]`: `Arrow`, `Hand`, `Text`,
+  `ResizeHorizontal`, `ResizeVertical`), with
+  `MorphContext::set_cursor` and `MorphContext::cursor`.
+- Added: `Menus` (`enable_`/`disable_` `settings`, `window_list` and
+  `edit_menu`, and a getter for each), `MorphContext::menus()`, and
+  `StandardItem` (`#[non_exhaustive]`: `Settings`). On macOS a desktop
+  window has the standard app menu, with Settings… (Preferences… before
+  macOS 13), the Edit menu and the Window menu when enabled.
+- Added: `Modifiers` (`#[non_exhaustive]`: `shift`, `control`, `alt`,
+  `command`) and `MorphContext::modifiers()`.
+- Added: the script verb `resize <width> <height>`.
