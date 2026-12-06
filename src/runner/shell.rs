@@ -721,6 +721,22 @@ impl<A: MorphApp> Shell<A> {
     }
 
     #[cfg(not(target_os = "android"))]
+    /// The wheel or the trackpad scrolled (desktop window).
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub fn scroll(&mut self, dx: f32, dy: f32, phase: crate::TouchPhase) {
+        if self.input_allowed() {
+            self.app.on_scroll(&mut self.ctx, dx, dy, phase);
+        }
+    }
+
+    /// The right button was pressed (desktop window).
+    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    pub fn secondary_click(&mut self, x: f32, y: f32) {
+        if self.input_allowed() {
+            self.app.on_secondary_click(&mut self.ctx, x, y);
+        }
+    }
+
     /// The window's size changed: `on_resize`, with or without a device.
     pub fn resized(&mut self, size: crate::Resize) {
         self.app.on_resize(&mut self.ctx, size);

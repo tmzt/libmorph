@@ -35,6 +35,38 @@ pub enum Key {
     Back,
 }
 
+/// The pointer's shape over the window (desktop), set with
+/// [`MorphContext::set_cursor`](crate::MorphContext::set_cursor).
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[non_exhaustive]
+pub enum Cursor {
+    /// The standard arrow.
+    #[default]
+    Arrow,
+    /// A pointing hand, over something that can be clicked.
+    Hand,
+    /// The text beam, over text that can be selected or edited.
+    Text,
+    /// Left and right, over an edge that resizes sideways.
+    ResizeHorizontal,
+    /// Up and down, over an edge that resizes vertically.
+    ResizeVertical,
+}
+
+#[cfg(not(target_os = "android"))]
+impl Cursor {
+    pub(crate) fn icon(self) -> winit::window::CursorIcon {
+        use winit::window::CursorIcon;
+        match self {
+            Self::Arrow => CursorIcon::Default,
+            Self::Hand => CursorIcon::Pointer,
+            Self::Text => CursorIcon::Text,
+            Self::ResizeHorizontal => CursorIcon::EwResize,
+            Self::ResizeVertical => CursorIcon::NsResize,
+        }
+    }
+}
+
 /// Whether the app consumed a key. On Android, `Unhandled` lets the system
 /// act on it (Back closes or backgrounds the activity); desktop ignores it.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -127,6 +159,12 @@ impl MouseTouch {
     pub fn pressure(&mut self, pressure: f32) -> Option<MouseOutput> {
         self.pressure = Some(pressure);
         self.held.then(|| self.touch(TouchPhase::Moved))
+    }
+
+    /// The cursor's last position, in physical pixels.
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    pub fn position(&self) -> (f32, f32) {
+        (self.x, self.y)
     }
 
     /// The platform reports the cursor left the window.

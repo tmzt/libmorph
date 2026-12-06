@@ -136,6 +136,7 @@ fn start<A: MorphApp>(app_window: Option<WindowChoice>) -> Result<(), MorphError
         pad,
         error: None,
         hidden: false,
+        cursor: crate::Cursor::Arrow,
     };
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -200,6 +201,8 @@ struct Handler<A> {
     error: Option<MorphError>,
     /// The window is minimised or covered: the disk timer does not run.
     hidden: bool,
+    /// The pointer's shape last shown.
+    cursor: crate::Cursor,
 }
 
 /// Trackpad fingers as touches (macOS).
@@ -255,6 +258,17 @@ impl<A: MorphApp> Handler<A> {
         event_loop.exit();
     }
 
+    /// Show the pointer's shape the app last asked for, when it changed.
+    fn apply_cursor(&mut self) {
+        let (Some(shell), Some(window)) = (&self.shell, &self.window) else {
+            return;
+        };
+        if self.cursor != shell.ctx.cursor {
+            self.cursor = shell.ctx.cursor;
+            window.set_cursor(self.cursor.icon());
+        }
+    }
+
     /// Keep a desktop window's frame for the next run, if the app asked.
     fn save_frame(&self) {
         #[cfg(all(feature = "desktop", target_os = "macos"))]
@@ -279,6 +293,7 @@ impl<A: MorphApp> Handler<A> {
 
     /// Called after every event that reaches the app.
     fn check_exit(&mut self, event_loop: &ActiveEventLoop) {
+        self.apply_cursor();
         if self.shell.as_ref().is_some_and(Shell::exit_requested) {
             self.shutdown(event_loop);
         }
@@ -578,6 +593,10 @@ fn saved_frame(
         None
     }
 }
+
+/// A wheel's line, in points, for wheels that report lines.
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+const LINE: f64 = 40.0;
 
 /// The height of a standard title bar, in points, which the window's
 /// content leaves room for.
@@ -879,6 +898,38 @@ impl<A: MorphApp> Handler<A> {
                 }
                 let output = self.mouse.button(pressed);
                 self.mouse(output);
+            }
+            #[cfg(all(feature = "desktop", target_os = "macos"))]
+            WindowEvent::MouseWheel { delta, phase, .. } if self.mode.desktop() => {
+                let scale = self.window.as_ref().map_or(1.0, |w| w.scale_factor());
+                let (dx, dy) = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(x, y) => {
+                        (f64::from(x) * LINE * scale, f64::from(y) * LINE * scale)
+                    }
+                    winit::event::MouseScrollDelta::PixelDelta(position) => {
+                        (position.x, position.y)
+                    }
+                };
+                let phase = match phase {
+                    winit::event::TouchPhase::Started => TouchPhase::Started,
+                    winit::event::TouchPhase::Moved => TouchPhase::Moved,
+                    winit::event::TouchPhase::Ended => TouchPhase::Ended,
+                    winit::event::TouchPhase::Cancelled => TouchPhase::Cancelled,
+                };
+                if let Some(shell) = &mut self.shell {
+                    shell.scroll(dx as f32, dy as f32, phase);
+                }
+            }
+            #[cfg(all(feature = "desktop", target_os = "macos"))]
+            WindowEvent::MouseInput {
+                state: ElementState::Pressed,
+                button: MouseButton::Right,
+                ..
+            } if self.mode.desktop() => {
+                if let Some(shell) = &mut self.shell {
+                    let (x, y) = self.mouse.position();
+                    shell.secondary_click(x, y);
+                }
             }
             WindowEvent::CursorLeft { .. } => {
                 #[cfg(target_os = "macos")]

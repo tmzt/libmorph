@@ -408,6 +408,29 @@ pub trait MorphApp: Sized + 'static {
         let _ = (ctx, x, y);
     }
 
+    /// The wheel or the trackpad scrolled over a desktop window (feature
+    /// `desktop`): `dx` and `dy` are how far the content should move, in
+    /// physical pixels, positive to the right and down. A trackpad gesture
+    /// runs from `Started` through `Moved` to `Ended`, and its momentum
+    /// follows as `Moved`; a wheel's notches are each `Moved`. In the
+    /// emulated device trackpad fingers are touches instead.
+    ///
+    /// Always called with a device: [`ctx.gpu()`](MorphContext::gpu) is
+    /// `Some` here (plan `20261111_03`, decision 4).
+    fn on_scroll(&mut self, ctx: &mut MorphContext, dx: f32, dy: f32, phase: crate::TouchPhase) {
+        let _ = (ctx, dx, dy, phase);
+    }
+
+    /// The right button (or a two-finger click) was pressed over a desktop
+    /// window (feature `desktop`), at physical pixels `x`, `y`: what a long
+    /// press does on a phone.
+    ///
+    /// Always called with a device: [`ctx.gpu()`](MorphContext::gpu) is
+    /// `Some` here (plan `20261111_03`, decision 4).
+    fn on_secondary_click(&mut self, ctx: &mut MorphContext, x: f32, y: f32) {
+        let _ = (ctx, x, y);
+    }
+
     /// The window was resized, or moved to a display of another scale
     /// (desktop and web), after the surface was reconfigured and before
     /// the next [`update`](Self::update). While a desktop window is being

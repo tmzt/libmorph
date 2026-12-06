@@ -152,6 +152,8 @@ pub struct MorphContext {
     #[cfg(all(target_os = "android", feature = "mobile"))]
     pub(crate) android: Option<libmobile::android::AndroidApp>,
     pub(crate) text_input_active: bool,
+    /// The pointer's shape the app asked for; the runner applies it.
+    pub(crate) cursor: crate::Cursor,
     pub(crate) text_input_value: String,
     pub(crate) text_input_options: crate::TextInputOptions,
     pub(crate) keyboard_inset: f32,
@@ -209,6 +211,7 @@ impl MorphContext {
             #[cfg(all(target_os = "android", feature = "mobile"))]
             android: None,
             text_input_active: false,
+            cursor: crate::Cursor::Arrow,
             text_input_value: String::new(),
             text_input_options: crate::TextInputOptions::default(),
             keyboard_inset: 0.0,
@@ -792,6 +795,19 @@ impl MorphContext {
         };
         #[cfg(not(all(target_os = "android", feature = "mobile")))]
         Err(OpenLinkError::Unsupported)
+    }
+
+    /// Set the pointer's shape over the window, until it is set again. It
+    /// starts as [`Cursor::Arrow`](crate::Cursor::Arrow). Used on the
+    /// desktop; elsewhere it is kept and has no effect.
+    pub fn set_cursor(&mut self, cursor: crate::Cursor) {
+        self.cursor = cursor;
+    }
+
+    /// The pointer's shape last set with [`set_cursor`](Self::set_cursor).
+    #[must_use]
+    pub fn cursor(&self) -> crate::Cursor {
+        self.cursor
     }
 
     /// Start editing `value`: on Android the soft keyboard opens; on the

@@ -179,6 +179,10 @@ zeroize = { version = "1.8", features = ["derive"] }
 name = "touch"
 
 [[example]]
+name = "desktop"
+required-features = ["desktop"]
+
+[[example]]
 name = "raymarch"
 
 [[example]]
