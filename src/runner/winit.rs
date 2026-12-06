@@ -13,7 +13,7 @@ use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy, OwnedDisplay
 use winit::window::{Window, WindowId};
 
 use super::shell::{FrameStatus, Shell};
-use crate::config::Launch;
+use crate::config::Startup;
 use crate::gpu::{self, BringUp, DeviceRequest};
 use crate::input::{MouseOutput, MouseTouch, key_from_winit};
 #[cfg(target_os = "macos")]
@@ -35,14 +35,80 @@ struct Ready(Boot);
 ///
 /// Bad options, a failed GPU bring-up or a failed window or event loop.
 pub fn run<A: MorphApp>() -> Result<(), MorphError> {
+    start::<A>(None)
+}
+
+/// Run `A` until its window closes, in the window `launch` chooses (feature
+/// `desktop`): [`run`] is this with [`Window::Emulated`](crate::Window).
+/// `--morph-window` overrides the choice for one run.
+///
+/// # Errors
+///
+/// As [`run`].
+#[cfg(feature = "desktop")]
+pub fn run_with<A: MorphApp>(launch: crate::Launch) -> Result<(), MorphError> {
+    start::<A>(Some(launch.window))
+}
+
+/// The window the runner makes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Mode {
+    /// The emulated device.
+    Emulated,
+    /// A desktop window (feature `desktop`, macOS).
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    Desktop(crate::DesktopWindow),
+}
+
+impl Mode {
+    fn desktop(self) -> bool {
+        self != Self::Emulated
+    }
+}
+
+/// The app's choice, overridden by `--morph-window`, as this host can make it.
+#[cfg_attr(not(feature = "desktop"), allow(clippy::needless_pass_by_value))]
+fn mode(app: Option<WindowChoice>, startup: &Startup) -> Mode {
+    #[cfg(all(feature = "desktop", not(target_arch = "wasm32")))]
+    {
+        let window = crate::window::overridden(
+            app.unwrap_or(crate::Window::Emulated),
+            startup.options.window,
+        );
+        match window {
+            crate::Window::Emulated => Mode::Emulated,
+            #[cfg(target_os = "macos")]
+            crate::Window::Desktop(window) => Mode::Desktop(window),
+            #[cfg(not(target_os = "macos"))]
+            crate::Window::Desktop(_) => {
+                log::warn!(
+                    "libmorph: desktop windows are macOS only for now: running in the emulated device"
+                );
+                Mode::Emulated
+            }
+        }
+    }
+    #[cfg(not(all(feature = "desktop", not(target_arch = "wasm32"))))]
+    {
+        let _ = (app, startup);
+        Mode::Emulated
+    }
+}
+
+#[cfg(feature = "desktop")]
+type WindowChoice = crate::Window;
+#[cfg(not(feature = "desktop"))]
+type WindowChoice = std::convert::Infallible;
+
+fn start<A: MorphApp>(app_window: Option<WindowChoice>) -> Result<(), MorphError> {
     #[cfg(not(target_arch = "wasm32"))]
-    let launch = Launch::from_args(std::env::args())?;
+    let launch = Startup::from_args(std::env::args())?;
     #[cfg(target_arch = "wasm32")]
-    let launch = Launch::without_args();
+    let launch = Startup::without_args();
 
     #[cfg(not(target_arch = "wasm32"))]
     if launch.options.help {
-        println!("{}", Launch::help());
+        println!("{}", Startup::help());
         return Ok(());
     }
 
@@ -51,12 +117,14 @@ pub fn run<A: MorphApp>() -> Result<(), MorphError> {
         return run_script::<A>(launch, &path);
     }
 
+    let mode = mode(app_window, &launch);
     #[cfg(target_os = "macos")]
-    let pad = Pad::new(launch.options.trackpad, &launch.spec);
+    let pad = Pad::new(launch.options.trackpad, &launch.spec, mode.desktop());
     let event_loop = EventLoop::<Ready>::with_user_event().build()?;
     #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut handler = Handler::<A> {
         launch: Some(launch),
+        mode,
         proxy: event_loop.create_proxy(),
         display: event_loop.owned_display_handle(),
         window: None,
@@ -85,7 +153,7 @@ pub fn run<A: MorphApp>() -> Result<(), MorphError> {
 /// The script is loaded and checked before any GPU work.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(script_runner), allow(clippy::extra_unused_type_parameters))]
-fn run_script<A: MorphApp>(launch: Launch, path: &std::path::Path) -> Result<(), MorphError> {
+fn run_script<A: MorphApp>(launch: Startup, path: &std::path::Path) -> Result<(), MorphError> {
     #[cfg(script_runner)]
     {
         use crate::script::{OutDir, Script, ScriptRun};
@@ -114,7 +182,8 @@ fn run_script<A: MorphApp>(launch: Launch, path: &std::path::Path) -> Result<(),
 
 struct Handler<A> {
     /// Taken when the GPU comes up.
-    launch: Option<Launch>,
+    launch: Option<Startup>,
+    mode: Mode,
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
     proxy: EventLoopProxy<Ready>,
     display: OwnedDisplayHandle,
@@ -141,7 +210,8 @@ struct Pad {
 
 #[cfg(target_os = "macos")]
 impl Pad {
-    fn new(option: crate::config::TrackpadOption, spec: &DeviceSpec) -> Self {
+    /// No trackpad touches in a desktop window.
+    fn new(option: crate::config::TrackpadOption, spec: &DeviceSpec, desktop: bool) -> Self {
         use crate::config::TrackpadOption;
         let mapping = match option {
             TrackpadOption::Fit | TrackpadOption::Off => PadMapping::Fit,
@@ -150,7 +220,7 @@ impl Pad {
             },
         };
         Self {
-            enabled: option != TrackpadOption::Off,
+            enabled: option != TrackpadOption::Off && !desktop,
             reader: None,
             touch: PadTouch::new(mapping),
             cursor: None,
@@ -192,6 +262,10 @@ impl<A: MorphApp> Handler<A> {
             .as_ref()
             .expect("launch is taken after the window");
         let spec = &launch.spec;
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        if let Mode::Desktop(desktop) = self.mode {
+            return desktop_window(event_loop, &desktop);
+        }
         let attributes =
             Window::default_attributes().with_title(format!("{} (libmorph)", spec.name));
 
@@ -281,7 +355,7 @@ impl<A: MorphApp> Handler<A> {
             launch.args,
             crate::Audio::open(super::audio_setup::<A>()),
         );
-        place(&mut ctx, &window, size);
+        place(&mut ctx, &window, size, self.mode);
         #[cfg(not(target_arch = "wasm32"))]
         {
             (ctx.data_dir, ctx.cache_dir) = crate::storage::desktop(A::APP_ID);
@@ -298,7 +372,7 @@ impl<A: MorphApp> Handler<A> {
                 #[cfg(not(target_arch = "wasm32"))]
                 let shell = {
                     let mut shell = shell;
-                    if launch.options.overlay {
+                    if launch.options.overlay && !self.mode.desktop() {
                         shell.enable_overlay();
                     }
                     shell
@@ -376,8 +450,21 @@ impl<A: MorphApp> Handler<A> {
 }
 
 /// Bring the context's size-dependent values in line with the window.
-fn place(ctx: &mut MorphContext, window: &Window, (width, height): (u32, u32)) {
-    if cfg!(target_arch = "wasm32") {
+fn place(ctx: &mut MorphContext, window: &Window, (width, height): (u32, u32), mode: Mode) {
+    if mode.desktop() {
+        // The host itself: no emulated device, insets or cutouts.
+        let scale = window.scale_factor() as f32;
+        ctx.spec.id = "desktop";
+        ctx.spec.name = "Desktop";
+        ctx.spec.geometry.width = width;
+        ctx.spec.geometry.height = height;
+        ctx.spec.pixel_ratio = scale;
+        ctx.spec.insets = libdevice::SystemInsets::default();
+        ctx.spec.cutouts = &[];
+        ctx.spec.corners = libdevice::Corners::default();
+        ctx.safe_area = SafeArea::NONE;
+        ctx.scale_factor = scale;
+    } else if cfg!(target_arch = "wasm32") {
         // The real page: no emulated insets, the browser's own scale.
         ctx.spec.geometry.width = width;
         ctx.spec.geometry.height = height;
@@ -388,6 +475,54 @@ fn place(ctx: &mut MorphContext, window: &Window, (width, height): (u32, u32)) {
         // A window smaller than the device shows the same dp layout.
         ctx.scale_factor = ctx.spec.pixel_ratio * width as f32 / ctx.spec.geometry.width as f32;
     }
+}
+
+/// A desktop window (plan 20261205_01, decisions 1 to 3): the app's name as
+/// its title, its size in logical points clamped to the display's visible
+/// area, resizable unless the app said not.
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+fn desktop_window(
+    event_loop: &ActiveEventLoop,
+    desktop: &crate::DesktopWindow,
+) -> Result<Arc<Window>, MorphError> {
+    use winit::dpi::LogicalSize;
+    let (width, height) = desktop.size.logical(visible_area());
+    let attributes = Window::default_attributes()
+        .with_title(app_name())
+        .with_inner_size(LogicalSize::new(width, height))
+        .with_min_inner_size(LogicalSize::new(desktop.min.0, desktop.min.1))
+        .with_resizable(desktop.resizable);
+    let window = event_loop
+        .create_window(attributes)
+        .map_err(MorphError::Window)?;
+    Ok(Arc::new(window))
+}
+
+/// The height of a standard title bar, in points, which the window's
+/// content leaves room for.
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+const TITLE_BAR: f64 = 28.0;
+
+/// The main display's area without the menu bar, the Dock and a title bar,
+/// in logical points.
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+fn visible_area() -> Option<(f64, f64)> {
+    let mtm = objc2_foundation::MainThreadMarker::new()?;
+    let screen = objc2_app_kit::NSScreen::mainScreen(mtm)?;
+    let frame = screen.visibleFrame();
+    Some((frame.size.width, (frame.size.height - TITLE_BAR).max(1.0)))
+}
+
+/// The binary's name, which is the app's name until an app bundle names it.
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+fn app_name() -> String {
+    std::env::current_exe()
+        .ok()
+        .and_then(|path| {
+            path.file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "libmorph".to_owned())
 }
 
 /// The window size, in host physical pixels, for a device of `device`
@@ -583,7 +718,7 @@ impl<A: MorphApp> Handler<A> {
                 let size = (size.width, size.height);
                 if let (Some(shell), Some(window)) = (&mut self.shell, &self.window) {
                     shell.resize(size);
-                    place(&mut shell.ctx, window, size);
+                    place(&mut shell.ctx, window, size, self.mode);
                 }
                 // Minimising is reported as a resize on some desktops.
                 if let Some(minimized) = self.window.as_ref().and_then(|w| w.is_minimized()) {
@@ -750,7 +885,7 @@ fn fill_page(window: &Window) {
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod tests {
     use super::run_script;
-    use crate::config::Launch;
+    use crate::config::Startup;
     use crate::{Frame, MorphApp, MorphContext, RenderStatus};
 
     struct Never;
@@ -768,7 +903,7 @@ mod tests {
     #[cfg(not(script_runner))]
     #[test]
     fn script_without_the_feature_is_disabled() {
-        let launch = Launch::from_args(["app", "--morph-script", "x.morph"]).unwrap();
+        let launch = Startup::from_args(["app", "--morph-script", "x.morph"]).unwrap();
         let error = run_script::<Never>(launch, std::path::Path::new("x.morph")).unwrap_err();
         assert!(matches!(
             error,
@@ -783,7 +918,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bad.morph");
         std::fs::write(&path, "frames 1\nscreenshot a\nscreenshot a\n").unwrap();
-        let launch = Launch::from_args(["app"]).unwrap();
+        let launch = Startup::from_args(["app"]).unwrap();
         let error = run_script::<Never>(launch, &path).unwrap_err();
         assert!(matches!(
             error,

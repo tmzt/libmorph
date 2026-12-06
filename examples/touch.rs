@@ -5,6 +5,9 @@
 //! Scripted, without a window: `cargo run --example touch --features script --
 //! --morph-script examples/scripts/touch.morph` writes screenshots to
 //! `out/morph/`.
+//!
+//! As a desktop window on macOS: `cargo run --example touch --features
+//! desktop`.
 
 use std::time::Duration;
 
@@ -96,5 +99,16 @@ impl MorphApp for TouchDemo {
 
 fn main() -> Result<(), libmorph::MorphError> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    // With `desktop`, a desktop window of the standard size on macOS
+    // (`--morph-window emulated` for the emulated phone); without it, the
+    // emulated phone.
+    #[cfg(feature = "desktop")]
+    {
+        use libmorph::{DesktopWindow, Launch, Window, WindowSize};
+        libmorph::run_with::<TouchDemo>(Launch::new(Window::Desktop(DesktopWindow::new(
+            WindowSize::Standard,
+        ))))
+    }
+    #[cfg(not(feature = "desktop"))]
     libmorph::run::<TouchDemo>()
 }

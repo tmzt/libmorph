@@ -1,4 +1,4 @@
-//! Launch configuration: `--morph-*` options for libmorph itself and
+//! Startup configuration: `--morph-*` options for libmorph itself and
 //! libdevice's `--device*` options for the emulated device.
 
 use std::fmt;
@@ -31,6 +31,10 @@ libmorph options:
   --morph-window-scale <fit|n>     The window's size as a multiple of the
                                    device's pixels. fit (default): as large as
                                    fits the display, at most 1
+  --morph-window <kind>            Feature `desktop`, macOS: emulated, or a
+                                   desktop window of standard (1280x800),
+                                   compact (1024x768), large (1440x900) or WxH
+                                   points, in place of the app's choice
 ";
 
 /// libmorph's own options.
@@ -45,6 +49,10 @@ pub(crate) struct MorphOptions {
     pub trackpad: TrackpadOption,
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub window_scale: WindowScale,
+    /// `--morph-window`: overrides the window the app chose.
+    #[cfg(feature = "desktop")]
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    pub window: Option<crate::window::Window>,
 }
 
 /// `--morph-window-scale`: the desktop window's size in device pixels.
@@ -82,6 +90,8 @@ impl Default for MorphOptions {
             overlay: true,
             trackpad: TrackpadOption::default(),
             window_scale: WindowScale::default(),
+            #[cfg(feature = "desktop")]
+            window: None,
         }
     }
 }
@@ -90,7 +100,7 @@ impl Default for MorphOptions {
 /// starts from [`libdevice::DEFAULT_DEVICE`].
 #[cfg(not(target_os = "android"))]
 #[derive(Clone, Debug)]
-pub(crate) struct Launch {
+pub(crate) struct Startup {
     pub spec: DeviceSpec,
     pub options: MorphOptions,
     /// The arguments left for the app, program name first.
@@ -104,7 +114,7 @@ pub(crate) struct Launch {
 }
 
 #[cfg(not(target_os = "android"))]
-impl Launch {
+impl Startup {
     /// Take the `--morph-*` and `--device*` options out of `args`. Arguments
     /// after `--` belong to the app and are left alone.
     #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
@@ -158,6 +168,17 @@ impl Launch {
                             }
                         },
                     }
+                }
+                #[cfg(feature = "desktop")]
+                "--morph-window" => {
+                    options.window = Some(
+                        crate::window::parse_window_option(&value()?).ok_or_else(|| {
+                            MorphError::InvalidOption {
+                                option: name.clone(),
+                                reason: "must be emulated, standard, compact, large or WxH",
+                            }
+                        })?,
+                    );
                 }
                 "--morph-trackpad" => {
                     options.trackpad = match value()?.as_str() {
@@ -284,13 +305,13 @@ impl From<winit::error::EventLoopError> for MorphError {
 
 #[cfg(test)]
 mod tests {
-    use super::{Launch, MorphError};
+    use super::{MorphError, Startup};
     use libdevice::{GALAXY_S24, IPHONE_15};
     use std::path::Path;
 
     #[test]
     fn plain_args_pass_through() {
-        let launch = Launch::from_args(["app", "scene.toml", "--verbose"]).unwrap();
+        let launch = Startup::from_args(["app", "scene.toml", "--verbose"]).unwrap();
         assert_eq!(launch.spec, GALAXY_S24);
         assert!(launch.options.overlay && !launch.options.fallback_adapter);
         assert_eq!(launch.args, ["app", "scene.toml", "--verbose"]);
@@ -298,7 +319,7 @@ mod tests {
 
     #[test]
     fn morph_and_device_options_are_taken_out() {
-        let launch = Launch::from_args([
+        let launch = Startup::from_args([
             "app",
             "--morph-fallback-adapter",
             "--device",
@@ -316,7 +337,7 @@ mod tests {
 
     #[test]
     fn args_after_double_dash_belong_to_the_app() {
-        let launch = Launch::from_args(["app", "--", "--morph-help", "--device=x"]).unwrap();
+        let launch = Startup::from_args(["app", "--", "--morph-help", "--device=x"]).unwrap();
         assert!(!launch.options.help);
         assert_eq!(launch.args, ["app", "--", "--morph-help", "--device=x"]);
     }
@@ -324,25 +345,25 @@ mod tests {
     #[test]
     fn unknown_options_are_errors() {
         assert!(matches!(
-            Launch::from_args(["app", "--morph-colour"]),
+            Startup::from_args(["app", "--morph-colour"]),
             Err(MorphError::UnknownOption(option)) if option == "--morph-colour"
         ));
         assert!(matches!(
-            Launch::from_args(["app", "--device=pixel"]),
+            Startup::from_args(["app", "--device=pixel"]),
             Err(MorphError::DeviceArgs(_))
         ));
     }
 
     #[test]
     fn help_lists_both_option_sets() {
-        let help = Launch::help();
+        let help = Startup::help();
         assert!(help.contains("--morph-help") && help.contains("--device-width"));
         assert!(help.contains("--morph-script") && help.contains("--morph-out"));
     }
 
     #[test]
     fn script_and_out_take_values_in_both_forms() {
-        let launch = Launch::from_args([
+        let launch = Startup::from_args([
             "app",
             "--morph-script",
             "a.morph",
@@ -356,16 +377,16 @@ mod tests {
         assert_eq!(launch.spec.geometry.width, 720);
         assert_eq!(launch.args, ["app", "rest"]);
 
-        let launch = Launch::from_args(["app", "--morph-script=b.morph"]).unwrap();
+        let launch = Startup::from_args(["app", "--morph-script=b.morph"]).unwrap();
         assert_eq!(launch.script.as_deref(), Some(Path::new("b.morph")));
         assert_eq!(launch.out, None);
-        let launch = Launch::from_args(["app"]).unwrap();
+        let launch = Startup::from_args(["app"]).unwrap();
         assert_eq!((launch.script, launch.out), (None, None));
     }
 
     #[test]
     fn script_option_errors() {
-        let invalid = |args: &[&str]| match Launch::from_args(args.iter().copied()) {
+        let invalid = |args: &[&str]| match Startup::from_args(args.iter().copied()) {
             Err(MorphError::InvalidOption { option, reason }) => format!("{option} {reason}"),
             other => panic!("{args:?}: {other:?}"),
         };
@@ -382,7 +403,7 @@ mod tests {
             "--morph-out is only used with --morph-script"
         );
         assert!(matches!(
-            Launch::from_args(["app", "--morph-help=yes"]),
+            Startup::from_args(["app", "--morph-help=yes"]),
             Err(MorphError::UnknownOption(option)) if option == "--morph-help=yes"
         ));
     }
@@ -390,12 +411,13 @@ mod tests {
 
 #[cfg(test)]
 mod trackpad_option_tests {
-    use super::{Launch, MorphError, TrackpadOption, WindowScale};
+    use super::{MorphError, Startup, TrackpadOption, WindowScale};
 
     #[test]
     fn window_scale_option() {
-        let scale =
-            |args: &[&str]| Launch::from_args(args.iter().copied()).map(|l| l.options.window_scale);
+        let scale = |args: &[&str]| {
+            Startup::from_args(args.iter().copied()).map(|l| l.options.window_scale)
+        };
         assert_eq!(scale(&["app"]).unwrap(), WindowScale::Fit);
         assert_eq!(
             scale(&["app", "--morph-window-scale", "fit"]).unwrap(),
@@ -414,13 +436,13 @@ mod trackpad_option_tests {
                 "{bad}"
             );
         }
-        assert!(Launch::help().contains("--morph-window-scale"));
+        assert!(Startup::help().contains("--morph-window-scale"));
     }
 
     #[test]
     fn trackpad_option() {
         let trackpad =
-            |args: &[&str]| Launch::from_args(args.iter().copied()).map(|l| l.options.trackpad);
+            |args: &[&str]| Startup::from_args(args.iter().copied()).map(|l| l.options.trackpad);
         assert_eq!(trackpad(&["app"]).unwrap(), TrackpadOption::Physical);
         assert_eq!(
             trackpad(&["app", "--morph-trackpad", "physical"]).unwrap(),
@@ -445,6 +467,6 @@ mod trackpad_option_tests {
                 ..
             })
         ));
-        assert!(Launch::help().contains("--morph-trackpad"));
+        assert!(Startup::help().contains("--morph-trackpad"));
     }
 }

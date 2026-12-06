@@ -72,6 +72,10 @@ mobile-disk-space = ["mobile", "libmobile/disk-space"]
 # `system_events::subscribe_tokio`: libmobile's on Android, and libmorph's
 # own desktop stream. No tokio runtime is needed to send.
 tokio = ["libmobile?/tokio", "dep:tokio"]
+# Desktop windows on macOS (`libmorph::run_with` with `Window::Desktop`):
+# resizable, at a standard size, with no emulated device. Elsewhere it
+# builds and the app runs in the emulated device.
+desktop = []
 web = [
     "dep:wasm-bindgen",
     "dep:wasm-bindgen-futures",
@@ -137,6 +141,7 @@ objc2-app-kit = { version = "0.2.2", features = [
     "block2",
     "NSEvent",
     "NSResponder",
+    "NSScreen",
     "NSTouch",
     "NSView",
 ] }

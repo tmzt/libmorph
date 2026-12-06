@@ -24,6 +24,8 @@ pub use android::run_android;
 pub(crate) use script::run as run_script;
 #[cfg(not(target_os = "android"))]
 pub use winit::run;
+#[cfg(all(feature = "desktop", not(target_os = "android")))]
+pub use winit::run_with;
 
 /// The app's answer to [`MorphApp::audio_setup`](crate::MorphApp::audio_setup),
 /// asked once per run before audio is opened.

@@ -44,6 +44,8 @@ pub mod shared_storage;
 mod storage;
 pub mod system_events;
 pub mod text_input;
+#[cfg(feature = "desktop")]
+mod window;
 
 pub use app::{Frame, MorphApp, Owned, RenderStatus};
 pub use audio::{
@@ -87,6 +89,10 @@ pub use wgpu;
 
 #[cfg(not(target_os = "android"))]
 pub use runner::run;
+#[cfg(all(feature = "desktop", not(target_os = "android")))]
+pub use runner::run_with;
+#[cfg(feature = "desktop")]
+pub use window::{DesktopWindow, Launch, Window, WindowSize};
 
 #[cfg(all(target_os = "android", feature = "mobile"))]
 pub use libmobile::android::AndroidApp;

@@ -1,7 +1,7 @@
 ---
 title: Desktop apps in libmorph, with standard window sizes and a basic menu on macOS, behind a feature
 date: 2026-12-05
-status: Draft
+status: In implementation
 covers:
   - "A feature, `desktop`, under which an app opens a real desktop window
     instead of the emulated phone: resizable, at a standard size the app
@@ -231,3 +231,10 @@ Wherever the earlier text says `WINDOW` or the constant, read the
    `enable_settings()` and reaches `on_menu` with `Settings`, with the
    mouse and with ⌘,; the Window and Edit menus appear only when
    enabled, and Copy and Paste reach a text field.
+
+## Amendment — 2026-12-06 12:24 EST: implementation started, and this document is now immutable
+
+The owner, 2026-12-06: "yes, write it and start building". Implementation
+starts with step 1, on the branch `desktop`, as amended at 12:20 EST.
+From now on this document changes only by amendments, on the owner's
+explicit instruction.
