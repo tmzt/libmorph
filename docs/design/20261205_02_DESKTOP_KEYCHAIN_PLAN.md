@@ -289,3 +289,79 @@ to "as now", and adds a step 6:
 
 This is a tooling change. libmorph-build and libmorph's public API are
 unchanged, so it releases no version.
+
+## Amendment — 2026-12-06 17:39 EST: the app's key namespace, and `--self-signed` in `scripts/macos.sh`
+
+On the owner's instruction of 2026-12-06. The owner approved an app-set
+key prefix ("the default shouldn't change in libmorph, it should just be
+settable when initializing the application (as the package name already
+is) and that should be used for the key name prefix") and, for the
+script, "macos.sh should support --self-signed <name> and initialize the
+key if not initialized, --regenerate-signing-key to force it". It found
+that flankr's test build, ad hoc signed, kept asking for the login
+Keychain even after Always Allow, and that the Keychain's dialogs named
+`libmorph.dev.flankr.companion`.
+
+1. **The key namespace, a new decision 7.** `MorphApp` gains a provided
+   associated constant beside `APP_ID`:
+
+   ```rust
+   /// The prefix of the app's key store and secure store items: the
+   /// Keychain service on macOS, the Keystore aliases' prefix on Android.
+   /// Empty (the default) keeps `libmorph.<APP_ID>`.
+   const KEY_NAMESPACE: &'static str = "";
+   ```
+
+   - **Empty:** the namespace is `libmorph.<APP_ID>`, exactly as today,
+     on every host. Nothing changes for an app that leaves it.
+   - **Set:** the namespace is the constant itself, with the same
+     cleaning and length limit `namespace` applies today (characters
+     other than letters, digits, `.`, `-` and `_` become `_`), but no
+     `libmorph.` prefix.
+   - **Moving once:** when `KEY_NAMESPACE` is set and the store under it
+     holds no items, libmorph moves every item from `libmorph.<APP_ID>`
+     to it the first time the app opens its key store or secure store:
+     each is read, written under the new namespace, and deleted from the
+     old one only after the write succeeds. A failure leaves the old
+     item and logs a warning; the next start tries again.
+   - **Version:** a provided constant is additive, so this is released
+     as libmorph 0.13.1.
+2. **`scripts/macos.sh --self-signed <name>`.** This replaces the 15:05
+   amendment's item 1 (`scripts/macos-identity.sh`) and item 2's option
+   `--identity`. Making the identity moves into `macos.sh`:
+   - `--self-signed <name>` signs with the self-signed code-signing
+     identity `<name>`. If no valid code-signing identity of that name
+     is in the login Keychain (`security find-identity -v -p
+     codesigning`), the script makes it first, as the 15:05 amendment's
+     item 1 describes: RSA 2048, ten years, `codeSigning`, imported with
+     `-T /usr/bin/codesign` and trusted for code signing only, macOS
+     asking for the login password once. If it exists, it is used as
+     is.
+   - `--regenerate-signing-key` (with `--self-signed <name>`) deletes the
+     identity `<name>`, its certificate and private key, and makes it
+     again. Items allowed under the old identity ask once more each, as
+     the 15:05 amendment's item 3 says of ad hoc items.
+   - Without `--self-signed`, the identity is `$LIBMORPH_SIGN_IDENTITY`,
+     then `SIGN_IDENTITY`, as the 15:05 amendment's item 2 says, with the
+     same ad hoc fallback and warning; its message now names
+     `scripts/macos.sh --self-signed "<name>"`.
+   - An app that copies the script sets `SIGN_IDENTITY` to its own name,
+     such as `flankr development`.
+3. **Step 6's Done when** becomes:
+   - `scripts/macos.sh --self-signed "libmorph development" --open`
+     makes the identity on the Mac mini, asking for the login password
+     once, and a second run makes nothing new;
+   - with the securestore example's old items deleted, a run stores and
+     reads its key without a Keychain dialog, and so does a run after a
+     change to its source and a rebuild;
+   - `--regenerate-signing-key` makes a new certificate of that name
+     (`security find-certificate -c <name> -Z` shows a new hash) and
+     `codesign -dvv` shows `Authority=libmorph development`.
+4. **A new step 7, the key namespace.** Item 1. **Done when:** with
+   `KEY_NAMESPACE` set in the securestore example, a run moves its items
+   from `libmorph.<APP_ID>` to the new namespace (the Keychain shows them
+   under the new service and not the old), a second run finds them there,
+   and unit tests cover the empty and set namespaces; libmorph 0.13.1 is
+   tagged `v0.13.1`, after checking the tag is unused, and pushed.
+
+Nothing else in the plan changes.
