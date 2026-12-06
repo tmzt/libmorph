@@ -120,7 +120,14 @@ fn start<A: MorphApp>(app_window: Option<WindowChoice>) -> Result<(), MorphError
     let mode = mode(app_window, &launch);
     #[cfg(target_os = "macos")]
     let pad = Pad::new(launch.options.trackpad, &launch.spec, mode.desktop());
-    let event_loop = EventLoop::<Ready>::with_user_event().build()?;
+    let mut builder = EventLoop::<Ready>::with_user_event();
+    // A desktop window installs the standard menus itself.
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    if mode.desktop() {
+        use winit::platform::macos::EventLoopBuilderExtMacOS;
+        builder.with_default_menu(false);
+    }
+    let event_loop = builder.build()?;
     #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut handler = Handler::<A> {
         launch: Some(launch),
@@ -137,6 +144,8 @@ fn start<A: MorphApp>(app_window: Option<WindowChoice>) -> Result<(), MorphError
         error: None,
         hidden: false,
         cursor: crate::Cursor::Arrow,
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        menus: None,
     };
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -203,6 +212,9 @@ struct Handler<A> {
     hidden: bool,
     /// The pointer's shape last shown.
     cursor: crate::Cursor,
+    /// The menus last installed in a desktop window.
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    menus: Option<crate::Menus>,
 }
 
 /// Trackpad fingers as touches (macOS).
@@ -258,6 +270,30 @@ impl<A: MorphApp> Handler<A> {
         event_loop.exit();
     }
 
+    /// Deliver the menu items chosen since the last event, and install the
+    /// menus again when the app changed them (a desktop window only).
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    fn apply_menus(&mut self) {
+        if !self.mode.desktop() {
+            return;
+        }
+        let Some(shell) = &mut self.shell else {
+            return;
+        };
+        for action in super::menu_macos::take_actions() {
+            match action {
+                super::menu_macos::MenuAction::Settings => {
+                    shell.menu(crate::StandardItem::Settings);
+                }
+                super::menu_macos::MenuAction::Edit { key, shift } => shell.edit_key(key, shift),
+            }
+        }
+        if self.menus != Some(shell.ctx.menus) {
+            self.menus = Some(shell.ctx.menus);
+            super::menu_macos::install(shell.ctx.menus);
+        }
+    }
+
     /// Show the pointer's shape the app last asked for, when it changed.
     fn apply_cursor(&mut self) {
         let (Some(shell), Some(window)) = (&self.shell, &self.window) else {
@@ -293,6 +329,8 @@ impl<A: MorphApp> Handler<A> {
 
     /// Called after every event that reaches the app.
     fn check_exit(&mut self, event_loop: &ActiveEventLoop) {
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        self.apply_menus();
         self.apply_cursor();
         if self.shell.as_ref().is_some_and(Shell::exit_requested) {
             self.shutdown(event_loop);
@@ -613,16 +651,10 @@ fn visible_area() -> Option<(f64, f64)> {
     Some((frame.size.width, (frame.size.height - TITLE_BAR).max(1.0)))
 }
 
-/// The binary's name, which is the app's name until an app bundle names it.
+/// The bundle's name when the app runs from an .app, else the binary's.
 #[cfg(all(feature = "desktop", target_os = "macos"))]
 fn app_name() -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|path| {
-            path.file_stem()
-                .map(|stem| stem.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| "libmorph".to_owned())
+    super::menu_macos::app_name()
 }
 
 /// The window size, in host physical pixels, for a device of `device`
@@ -965,6 +997,15 @@ impl<A: MorphApp> Handler<A> {
                                 let action = shell.ctx.text_input_options.action;
                                 shell.text_input(crate::TextInputEvent::Action(action));
                             }
+                            // ⌘ with a key edits rather than types.
+                            WinitKey::Character(c) if shell.ctx.modifiers.command => {
+                                if let Some(key) = c.chars().next() {
+                                    shell.edit_key(
+                                        key.to_ascii_lowercase(),
+                                        shell.ctx.modifiers.shift,
+                                    );
+                                }
+                            }
                             _ => {
                                 if let Some(s) = event.text.as_deref() {
                                     shell.ctx.text_input_value.push_str(s);
@@ -977,6 +1018,17 @@ impl<A: MorphApp> Handler<A> {
                         // winit takes no default action on keys: the status is unused.
                         let _ = shell.key(key);
                     }
+                }
+            }
+            WindowEvent::ModifiersChanged(modifiers) => {
+                if let Some(shell) = &mut self.shell {
+                    let state = modifiers.state();
+                    shell.ctx.modifiers = crate::Modifiers {
+                        shift: state.shift_key(),
+                        control: state.control_key(),
+                        alt: state.alt_key(),
+                        command: state.super_key(),
+                    };
                 }
             }
             WindowEvent::TouchpadPressure { pressure, .. } => {

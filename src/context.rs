@@ -154,6 +154,10 @@ pub struct MorphContext {
     pub(crate) text_input_active: bool,
     /// The pointer's shape the app asked for; the runner applies it.
     pub(crate) cursor: crate::Cursor,
+    /// The standard menus the app turned on; the runner installs them.
+    pub(crate) menus: crate::Menus,
+    /// The modifier keys held, kept by the desktop runner.
+    pub(crate) modifiers: crate::Modifiers,
     pub(crate) text_input_value: String,
     pub(crate) text_input_options: crate::TextInputOptions,
     pub(crate) keyboard_inset: f32,
@@ -212,6 +216,8 @@ impl MorphContext {
             android: None,
             text_input_active: false,
             cursor: crate::Cursor::Arrow,
+            menus: crate::Menus::default(),
+            modifiers: crate::Modifiers::default(),
             text_input_value: String::new(),
             text_input_options: crate::TextInputOptions::default(),
             keyboard_inset: 0.0,
@@ -802,6 +808,20 @@ impl MorphContext {
     /// desktop; elsewhere it is kept and has no effect.
     pub fn set_cursor(&mut self, cursor: crate::Cursor) {
         self.cursor = cursor;
+    }
+
+    /// The standard macOS menus of a desktop window, to turn on and off
+    /// at any time (see [`Menus`](crate::Menus)). Elsewhere they are kept
+    /// and do nothing.
+    pub fn menus(&mut self) -> &mut crate::Menus {
+        &mut self.menus
+    }
+
+    /// The modifier keys held now, for example while
+    /// [`on_key`](crate::MorphApp::on_key) runs. None on Android and the web.
+    #[must_use]
+    pub fn modifiers(&self) -> crate::Modifiers {
+        self.modifiers
     }
 
     /// The pointer's shape last set with [`set_cursor`](Self::set_cursor).

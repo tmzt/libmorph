@@ -737,6 +737,50 @@ impl<A: MorphApp> Shell<A> {
         }
     }
 
+    /// A standard menu item was chosen.
+    #[cfg_attr(not(all(feature = "desktop", target_os = "macos")), allow(dead_code))]
+    pub fn menu(&mut self, item: crate::StandardItem) {
+        self.app.on_menu(&mut self.ctx, item);
+    }
+
+    /// An editing key with ⌘ held (and ⇧ for Redo), from the Edit menu or
+    /// the keyboard. While text input is active, Cut, Copy and Paste act on
+    /// its text and the others do nothing; otherwise the app hears the key
+    /// with ⌘ held.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub fn edit_key(&mut self, key: char, shift: bool) {
+        if self.ctx.text_input_active {
+            match key {
+                'v' => {
+                    if let Some(text) = self.ctx.clipboard_text() {
+                        self.ctx.text_input_value.push_str(&text);
+                        let text = self.ctx.text_input_value.clone();
+                        self.text_input(crate::TextInputEvent::Changed(text));
+                    }
+                }
+                'c' | 'x' => {
+                    let value = self.ctx.text_input_value.clone();
+                    if let Err(error) = self.ctx.set_clipboard_text(&value) {
+                        log::warn!("libmorph: copy: {error}");
+                    } else if key == 'x' {
+                        self.ctx.text_input_value.clear();
+                        self.text_input(crate::TextInputEvent::Changed(String::new()));
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        let held = self.ctx.modifiers;
+        self.ctx.modifiers = crate::Modifiers {
+            command: true,
+            shift,
+            ..held
+        };
+        let _ = self.key(crate::Key::Character(key));
+        self.ctx.modifiers = held;
+    }
+
     /// The window's size changed: `on_resize`, with or without a device.
     pub fn resized(&mut self, size: crate::Resize) {
         self.app.on_resize(&mut self.ctx, size);

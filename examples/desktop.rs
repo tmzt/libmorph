@@ -2,12 +2,17 @@
 //! wheel and the trackpad, and a button that shows the hand cursor and
 //! changes colour when clicked. A right click logs where it was.
 //!
+//! It turns on the standard Settings item, Edit menu and Window menu.
+//! E starts a text field (its text is logged; Escape ends it), where Cut,
+//! Copy and Paste act on the text; outside it, ⌘ keys are logged as keys.
+//!
 //! `cargo run --example desktop --features desktop` (macOS; elsewhere it
 //! runs in the emulated device).
 
 use libmorph::{
-    Cursor, DesktopWindow, Frame, Launch, MorphApp, MorphContext, RenderStatus, Resize, Touch,
-    TouchPhase, Window, WindowSize, wgpu,
+    Cursor, DesktopWindow, Frame, Key, KeyStatus, Launch, MorphApp, MorphContext, RenderStatus,
+    Resize, StandardItem, TextInputEvent, TextInputOptions, Touch, TouchPhase, Window, WindowSize,
+    wgpu,
 };
 
 /// Rows of the list, in points.
@@ -120,6 +125,10 @@ impl DesktopDemo {
 
 impl MorphApp for DesktopDemo {
     fn init(ctx: &mut MorphContext) -> Self {
+        let menus = ctx.menus();
+        menus.enable_settings();
+        menus.enable_edit_menu();
+        menus.enable_window_list();
         let scale = ctx.scale_factor();
         let gpu = ctx.gpu().map(|gpu| {
             let device = &gpu.device;
@@ -266,6 +275,32 @@ impl MorphApp for DesktopDemo {
             TouchPhase::Cancelled | TouchPhase::Ended => self.pressed = false,
             TouchPhase::Moved => {}
         }
+    }
+
+    fn on_menu(&mut self, _ctx: &mut MorphContext, item: StandardItem) {
+        log::info!("menu {item:?}");
+    }
+
+    fn on_key(&mut self, ctx: &mut MorphContext, key: Key) -> KeyStatus {
+        let modifiers = ctx.modifiers();
+        log::info!(
+            "key {key:?}{}{}",
+            if modifiers.command {
+                " with command"
+            } else {
+                ""
+            },
+            if modifiers.shift { " and shift" } else { "" },
+        );
+        if key == Key::Character('e') && !modifiers.command {
+            ctx.start_text_input("", &TextInputOptions::default());
+            log::info!("text input started");
+        }
+        KeyStatus::Handled
+    }
+
+    fn on_text_input(&mut self, _ctx: &mut MorphContext, event: &TextInputEvent) {
+        log::info!("text input {event:?}");
     }
 
     fn on_secondary_click(&mut self, _ctx: &mut MorphContext, x: f32, y: f32) {

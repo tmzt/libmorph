@@ -8,6 +8,8 @@ compile_error!("The 'mobile' feature must be enabled when compiling for Android.
 
 #[cfg(all(target_os = "android", feature = "mobile"))]
 mod android;
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+mod menu_macos;
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 mod overlay;
 #[cfg(script_runner)]

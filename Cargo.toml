@@ -136,11 +136,15 @@ crc32fast = { version = "1.5", optional = true }
 # `libmorph::disk`'s `disk_space::space`, all always on.
 libdevice = { git = "https://github.com/tmzt/libdevice", tag = "v0.1.5", features = ["open-link", "clipboard", "disk-space"] }
 objc2 = "0.5.2"
-objc2-foundation = { version = "0.2.2", features = ["NSEnumerator", "NSGeometry", "NSSet"] }
+objc2-foundation = { version = "0.2.2", features = ["NSEnumerator", "NSGeometry", "NSObject", "NSProcessInfo", "NSSet", "NSString"] }
 objc2-app-kit = { version = "0.2.2", features = [
     "block2",
+    "NSApplication",
     "NSEvent",
+    "NSMenu",
+    "NSMenuItem",
     "NSResponder",
+    "NSRunningApplication",
     "NSScreen",
     "NSTouch",
     "NSView",

@@ -431,6 +431,13 @@ pub trait MorphApp: Sized + 'static {
         let _ = (ctx, x, y);
     }
 
+    /// A standard menu item the app turned on through
+    /// [`ctx.menus()`](MorphContext::menus) was chosen (desktop window on
+    /// macOS), with the mouse or its key.
+    fn on_menu(&mut self, ctx: &mut MorphContext, item: crate::StandardItem) {
+        let _ = (ctx, item);
+    }
+
     /// The window was resized, or moved to a display of another scale
     /// (desktop and web), after the surface was reconfigured and before
     /// the next [`update`](Self::update). While a desktop window is being
