@@ -1,7 +1,7 @@
 ---
 title: Desktop apps in libmorph, with standard window sizes and a basic menu on macOS, behind a feature
 date: 2026-12-05
-status: In implementation
+status: Implemented
 covers:
   - "A feature, `desktop`, under which an app opens a real desktop window
     instead of the emulated phone: resizable, at a standard size the app
@@ -238,3 +238,30 @@ The owner, 2026-12-06: "yes, write it and start building". Implementation
 starts with step 1, on the branch `desktop`, as amended at 12:20 EST.
 From now on this document changes only by amendments, on the owner's
 explicit instruction.
+
+## Amendment — 2026-12-06 14:43 EST: implemented
+
+Every step is done and its **Done when:** (as amended at 12:20 EST)
+holds, checked on the Mac mini. Status is now `Implemented`.
+
+1. **The feature and the window:** `12085a7`, departures in `b7b2df3`.
+   The `touch` example with `run_with` opens a 1280 × 800 resizable
+   window titled "touch" with no overlay; without `desktop`, or with
+   `--morph-window emulated`, the emulated phone as before.
+2. **Resizing:** `17c5934`, departures in `22a393a`. The owner dragged
+   the window's corner and it redrew cleanly at every size; `on_resize`
+   reported each size (logged by the example from `bbc2284`), the
+   480 × 600 minimum held, and the window reopened where it was left.
+3. **Mouse, scrolling and cursors:** `b165368`, departures in `8eafca1`.
+   The `desktop` example scrolls with the wheel and the trackpad, and the
+   owner saw the hand cursor over its button. `f787ccb` cuts the
+   example's rows at the list's top, so a row scrolled partly away no
+   longer reaches the button.
+4. **The macOS menu:** `f9fc20f`, departures in `6887ceb`. The app
+   menu's items work; Settings… appears only after `enable_settings()`
+   and reaches `on_menu` with the mouse and with ⌘,; the Edit and Window
+   menus appear only when enabled; Copy and Paste reach a text field.
+5. **Scripts:** `bc33b1a`, departures in `25b60e7`. The example's script
+   screenshots it at 1024 × 768, then resized to 800 × 600 and
+   1440 × 900 (`out/desktop/20261206_01_resize_script/`), and
+   `tests/desktop_script.rs` checks the sizes and `on_resize`.
