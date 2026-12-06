@@ -2482,3 +2482,32 @@ and notes:
   Plain keystrokes sent right after a scripted menu click were sometimes
   lost; with a click or key in the window first they all arrived, so
   this was taken to be System Events' clicks, not the app.
+
+## 2026-12-06 12:42 EST — Desktop apps, step 5: scripts; departures
+
+Plan: `docs/design/20261205_01_DESKTOP_APPS_PLAN.md`, step 5 (decision 7
+as amended at 12:20 EST). Small departures and notes:
+
+- Correction to the step 4 entry: the change that keeps ⌘ keys from
+  typing in text input now applies in a desktop window only. In the
+  emulated window, with or without the feature, text input behaves as
+  before (⌘V still types a "v").
+- `ScriptRun` is unchanged, since tests and apps build it as a struct
+  literal and a new field would break them. Instead
+  `script::run_with(script, run, launch)` (features `script` and
+  `desktop`) runs in `launch.window`, as `run_with` does for a window,
+  and `--morph-script` in an app started with `run_with` (or given
+  `--morph-window`) runs in the app's choice.
+- A scripted desktop run is at one pixel a point, with the host's spec
+  as in a window (id `desktop`), no overlay and no safe area. A
+  `Fraction` size is of 1280 × 800, as there is no display.
+- `resize W H` is in points at the run's pixel ratio; in an emulated run
+  that is the device's ratio. Like `geometry`, it is accepted while
+  suspended. It also calls `on_resize`, which `geometry` does not.
+- Checked: `tests/desktop_script.rs` runs a Compact desktop window
+  through `resize 800 600` and `resize 1440 900`; the app starts with
+  spec `desktop` at 1024 × 768 and no safe area, hears both resizes, and
+  the screenshots are 1024 × 768, 800 × 600 and 1440 × 900. The
+  `desktop` example's script, `examples/scripts/desktop.morph`, gave the
+  same three sizes (`out/desktop/20261206_01_resize_script/` in the main
+  checkout).
