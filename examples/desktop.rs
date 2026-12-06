@@ -40,9 +40,26 @@ struct Gpu {
     screen: wgpu::Buffer,
 }
 
+/// Which window an event or frame is for: each keeps its own scroll.
+#[cfg(feature = "desktop")]
+type Here = libmorph::WindowId;
+#[cfg(not(feature = "desktop"))]
+type Here = u8;
+
+#[cfg(feature = "desktop")]
+fn here(ctx: &MorphContext) -> Here {
+    ctx.window()
+}
+#[cfg(not(feature = "desktop"))]
+fn here(_ctx: &MorphContext) -> Here {
+    0
+}
+
 pub struct DesktopDemo {
     gpu: Option<Gpu>,
-    /// How far the list is scrolled, in physical pixels.
+    /// How far each window's list is scrolled, in physical pixels.
+    offsets: std::collections::HashMap<Here, f32>,
+    /// The scroll of the window being handled.
     offset: f32,
     scale: f32,
     pressed: bool,
@@ -70,6 +87,16 @@ struct Out { @builtin(position) pos: vec4<f32>, @location(0) color: vec4<f32> };
 ";
 
 impl DesktopDemo {
+    /// Take the scroll of the window `ctx` is for into `offset`.
+    fn enter(&mut self, ctx: &MorphContext) {
+        self.offset = self.offsets.get(&here(ctx)).copied().unwrap_or(0.0);
+    }
+
+    /// Keep `offset` as that window's scroll.
+    fn leave(&mut self, ctx: &MorphContext) {
+        self.offsets.insert(here(ctx), self.offset);
+    }
+
     fn button(&self) -> (f32, f32, f32, f32) {
         let s = self.scale;
         (BUTTON.0 * s, BUTTON.1 * s, BUTTON.2 * s, BUTTON.3 * s)
@@ -199,6 +226,7 @@ impl MorphApp for DesktopDemo {
         });
         Self {
             gpu,
+            offsets: Default::default(),
             offset: 0.0,
             scale,
             pressed: false,
@@ -208,6 +236,7 @@ impl MorphApp for DesktopDemo {
     }
 
     fn render(&mut self, ctx: &mut MorphContext, frame: &Frame<'_>) -> RenderStatus {
+        self.enter(ctx);
         let (Some(gpu), Some(ours)) = (ctx.gpu(), &self.gpu) else {
             return RenderStatus::Skipped;
         };
@@ -253,9 +282,11 @@ impl MorphApp for DesktopDemo {
     fn on_scroll(&mut self, ctx: &mut MorphContext, _dx: f32, dy: f32, phase: TouchPhase) {
         log::debug!("scroll {dy} ({phase:?})");
         // Positive dy moves the content down: the list's start comes into view.
+        self.enter(ctx);
         self.offset -= dy;
         self.clamp(ctx.surface_size().1);
-        log::info!("scrolled to {:.0}", self.offset);
+        self.leave(ctx);
+        log::info!("scrolled to {:.0} in {:?}", self.offset, here(ctx));
     }
 
     fn on_hover(&mut self, ctx: &mut MorphContext, x: f32, y: f32) {
@@ -284,8 +315,10 @@ impl MorphApp for DesktopDemo {
                 if let Some((id, last)) = self.drag
                     && id == touch.id
                 {
+                    self.enter(ctx);
                     self.offset -= touch.y - last;
                     self.clamp(ctx.surface_size().1);
+                    self.leave(ctx);
                     self.drag = Some((id, touch.y));
                 }
             }
@@ -300,6 +333,7 @@ impl MorphApp for DesktopDemo {
                 self.pressed = false;
                 if self.drag.is_some_and(|(id, _)| id == touch.id) {
                     self.drag = None;
+                    self.enter(ctx);
                     log::info!("dragged to {:.0}", self.offset);
                 }
             }
@@ -339,7 +373,11 @@ impl MorphApp for DesktopDemo {
         if key == Key::Character('n') && !modifiers.command {
             let desktop = libmorph::DesktopWindow::new(libmorph::WindowSize::Compact);
             match ctx.open_window(desktop) {
-                Some(id) => log::info!("opened window {id:?}"),
+                Some(id) => {
+                    let count = ctx.windows().len();
+                    ctx.set_window_title(id, &format!("desktop {count}"));
+                    log::info!("opened window {id:?}");
+                }
                 None => log::info!("only one window here"),
             }
         }
@@ -356,6 +394,7 @@ impl MorphApp for DesktopDemo {
 
     #[cfg(feature = "desktop")]
     fn on_window_closed(&mut self, _ctx: &mut MorphContext, id: libmorph::WindowId) {
+        self.offsets.remove(&id);
         log::info!("window {id:?} closed");
     }
 

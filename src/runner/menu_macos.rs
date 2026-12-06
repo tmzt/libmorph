@@ -226,6 +226,16 @@ pub(crate) fn install(menus: Menus) {
         ));
         bar.addItem(&submenu(mtm, &window));
         unsafe { app.setWindowsMenu(Some(&window)) };
+        // AppKit lists the windows that open from now on; the ones already
+        // open (the first, made before its menus) are added here.
+        for open in app.windows() {
+            // SAFETY: AppKit's own windows, on the main thread.
+            unsafe {
+                if open.isVisible() && !open.isExcludedFromWindowsMenu() {
+                    app.addWindowsItem_title_filename(&open, &open.title(), false);
+                }
+            }
+        }
     } else {
         unsafe { app.setWindowsMenu(None) };
     }
