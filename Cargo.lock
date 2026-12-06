@@ -1216,6 +1216,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "libmorph-example-desktop-android"
+version = "0.1.0"
+dependencies = [
+ "android_logger",
+ "libmorph",
+ "libmorph-build",
+ "log",
+]
+
+[[package]]
 name = "libmorph-example-diskwatch-android"
 version = "0.1.0"
 dependencies = [
