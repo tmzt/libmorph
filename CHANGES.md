@@ -2355,3 +2355,30 @@ Plan: `docs/design/20261205_02_DESKTOP_KEYCHAIN_PLAN.md`, step 4
   `target/<profile>/<binary>.log`, since an app opened from Finder has no
   terminal.
 - libmorph-build is not changed by this step.
+
+## 2026-12-06 12:26 EST — Desktop apps, step 1: the desktop window; departures
+
+Plan: `docs/design/20261205_01_DESKTOP_APPS_PLAN.md`, step 1 (decisions 1
+to 3, as amended at 12:20 EST). Small departures and notes:
+
+- The runner's own `config::Launch` (the parsed command line, internal)
+  is renamed `config::Startup`, so the public `Launch` of the amendment
+  can take the name.
+- Two constructors beside the plan's types: `Launch::new(window)` (the
+  amendment's) with `Launch::default()` as the emulated device, and
+  `DesktopWindow::new(size)`, resizable, at least 480 × 600 and keeping
+  its frame. `DesktopWindow`'s fields stay public as written.
+- `--morph-window` is parsed only with the feature; without it, it is an
+  unknown option as before. The help text lists it either way, marked as
+  the feature's.
+- The display's visible area is `NSScreen.mainScreen.visibleFrame` less a
+  28-point title bar, so the window's content fits.
+- In a desktop window `ctx.device_spec()` is the host: id `desktop`,
+  name `Desktop`, the window's size in pixels, the window's scale as its
+  pixel ratio, and no insets, cutouts or corners.
+- `remember_frame` is accepted and not yet read; it is step 2's.
+- Checked on the Mac mini: `cargo run --example touch --features desktop`
+  opens a window titled "touch" with 1280 × 800 points of content that
+  resizes (to 900 × 700 through System Events); with `--morph-window
+  emulated`, and without the feature, the S24 opens at 424 × 918 and does
+  not resize.
