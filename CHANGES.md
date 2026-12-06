@@ -2382,3 +2382,30 @@ to 3, as amended at 12:20 EST). Small departures and notes:
   resizes (to 900 × 700 through System Events); with `--morph-window
   emulated`, and without the feature, the S24 opens at 424 × 918 and does
   not resize.
+
+## 2026-12-06 12:29 EST — Desktop apps, step 2: resizing and the kept frame; departures
+
+Plan: `docs/design/20261205_01_DESKTOP_APPS_PLAN.md`, step 2 (decision 4,
+and decision 2's `remember_frame`). Small departures and notes:
+
+- Correction: the step 1 entry above is headed 12:26 EST; the system
+  clock read 12:25 EST when it was written.
+- The size reaches the app as `Resize { width, height, scale_factor }`
+  (logical points, `#[non_exhaustive]`, with `Resize::from_physical`),
+  through `MorphApp::on_resize(ctx, size)`. It is called in every winit
+  window, emulated or not, and also once when the window first appears;
+  a minimised window's zero size is not passed on. Unlike the input
+  hooks it may come with the device released.
+- The frame is the window's content: its top-left corner (winit's
+  `inner_position`, which is also where `with_position` puts a new
+  window's content) and its size, in points, in
+  `<data dir>/libmorph-window-frame` as `x y width height`. It is
+  written when the app quits or its window closes, not on every move.
+  It is used only if, with its title bar, it lies wholly on one display
+  and is at least the window's minimum; otherwise the app's size is
+  used and the frame is logged as not used.
+- Checked on the Mac mini with the `touch` example: the app heard
+  1280 × 800, 1000 × 700, and 480 × 600 when 300 × 300 was asked (the
+  minimum), and reopened at the same place and size after ⌘Q; a frame
+  set off every display was not used. Drawing during a mouse drag of the
+  corner was not checked here: System Events resizes in one step.
