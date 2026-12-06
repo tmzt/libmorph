@@ -1193,6 +1193,7 @@ dependencies = [
 name = "libmorph-build"
 version = "0.5.6"
 dependencies = [
+ "image",
  "libmobile",
 ]
 

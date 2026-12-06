@@ -52,8 +52,21 @@
 //! libmorph's own build script republishes libmobile's Gradle handoff under
 //! libmorph's `links` key, which Cargo exposes to the app's build script
 //! because the app depends on libmorph directly.
+//!
+//! On macOS the same build script describes an app bundle with
+//! [`macos_app`], and the `libmorph-bundle` binary makes the `.app` once
+//! cargo has built the executable (see [`macos`]):
+//!
+//! ```no_run
+//! libmorph_build::macos_app("com.example.app")
+//!     .name("Example")
+//!     .generate()
+//!     .expect("macOS bundle");
+//! ```
 
 pub use libmobile::gradle;
+
+pub mod macos;
 
 /// libmorph's `links` key.
 pub const LINKS: &str = "libmorph";
@@ -61,6 +74,12 @@ pub const LINKS: &str = "libmorph";
 /// A Gradle project that reads libmorph's forwarded metadata.
 pub fn gradle_project(application_id: &str) -> gradle::Project {
     gradle::Project::new(application_id).env_prefix(LINKS)
+}
+
+/// A macOS app bundle with identifier `bundle_id`, the desktop counterpart
+/// of [`gradle_project`]; see [`macos`].
+pub fn macos_app(bundle_id: &str) -> macos::MacApp {
+    macos::MacApp::new(bundle_id)
 }
 
 #[cfg(test)]
