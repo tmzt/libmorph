@@ -700,3 +700,11 @@ else is additive.
   adds a `compare` object to that screenshot's entry in `run.json`
   (`match_percent`, the percentage of decoded RGBA bytes matching, never a
   failure).
+
+## libmorph-build 0.5.6 — 2026-12-05 (tag `libmorph-build-v0.5.6`)
+
+- libmobile 0.5.5 → 0.5.6 (revision `a8d8af9`), moved with libmorph's pin
+  (libmobile's `links` key allows one copy in the workspace);
+  semver-compatible. libmobile's key store now builds on libkeychain 0.1.1,
+  which libmorph-build does not use; the `libmorph_build::gradle` re-export
+  and this crate's public API are unchanged.
