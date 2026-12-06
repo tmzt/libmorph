@@ -221,3 +221,71 @@ and libmobile 0.5.6 are released, both on libkeychain 0.1.1 (tag
 The owner, 2026-12-05: "yes, start it in a subagent". Implementation
 starts with step 1, on the branch `keychain`. From now on this document
 changes only by amendments, on the owner's explicit instruction.
+
+## Amendment — 2026-12-06 15:05 EST: a local signing identity, named by each app
+
+The owner approved signing with a stable local identity instead of ad
+hoc, and added on 2026-12-06: "allow naming the certificate so other
+apps that use the build scripts can use their own". The cause, found
+in step 4's run: decision 6 said the login Keychain asks "once after
+each rebuild". In fact it asks once for each Keychain item the app
+touches after each rebuild. Each item's access list names the program
+that made it, and an ad hoc signature changes with every build. The
+securestore example has three items, so it showed up to four dialogs
+in one run.
+
+A self-signed code-signing certificate gives a signature that stays
+the same across rebuilds, so an item the app made, or that was allowed
+once, never asks again. This amendment replaces decision 6's sentences
+from "`codesign --force --sign "${LIBMORPH_SIGN_IDENTITY:--}"` signs it"
+to "as now", and adds a step 6:
+
+1. **Making the identity: `scripts/macos-identity.sh [<name>]`.** It
+   makes a self-signed certificate named `<name>` in the login Keychain,
+   with its private key; the default name is `libmorph development`.
+   - **The certificate:** RSA 2048, valid for ten years, key usage
+     `digitalSignature`, extended key usage `codeSigning`, made with
+     `openssl` and imported with `security import … -T /usr/bin/codesign`.
+   - **Trust:** `security add-trusted-cert -p codeSign` trusts it for
+     code signing only. macOS asks for the login password once, here.
+   - **Re-running:** when a valid code-signing identity of that name
+     already exists (`security find-identity -v -p codesigning`), the
+     script says so and changes nothing.
+   - **Other apps:** an app copies this script as it copies `macos.sh`
+     and runs it with its own name, such as `flankr development`.
+2. **Signing with it: `scripts/macos.sh`.** Beside `PACKAGE` and
+   `BINARY` the script gets `SIGN_IDENTITY="libmorph development"`, which
+   an app that copies it sets to its own name. The identity used is the
+   first given of:
+   1. a new option, `--identity <name>`;
+   2. `$LIBMORPH_SIGN_IDENTITY`;
+   3. `SIGN_IDENTITY`.
+
+   `-` still means ad hoc. A name given by `--identity` or the variable
+   must be a valid code-signing identity; if it isn't, the script stops
+   and names `scripts/macos-identity.sh "<name>"`. When `SIGN_IDENTITY`'s
+   identity doesn't exist, the script signs ad hoc, warning that the
+   Keychain will ask again after each rebuild and how to make the
+   identity. The script prints the identity it signed with, and
+   `codesign --verify --strict` checks the result as now.
+3. **Items made under an ad hoc signature** still name that old
+   signature, and ask once more each. Nothing removes them on its own:
+   deleting them (for example
+   `security delete-generic-password -s <service> -a <account>`) or
+   choosing Always Allow once each moves them to the new identity.
+4. **A new step 6, the signing identity.** Items 1 to 3. **Done when:**
+   - `scripts/macos-identity.sh` makes `libmorph development` on the
+     Mac mini, asking for the login password once, and a second run
+     changes nothing;
+   - with the securestore example's old items deleted,
+     `scripts/macos.sh --open` stores and reads its key without a
+     Keychain dialog, and does again after a change to its source and
+     a rebuild;
+   - `scripts/macos-identity.sh "libmorph test"` followed by
+     `scripts/macos.sh --identity "libmorph test"` signs with that
+     identity (`codesign -dvv` shows `Authority=libmorph test`), and
+     `--identity` with a name that doesn't exist stops with the message
+     above.
+
+This is a tooling change. libmorph-build and libmorph's public API are
+unchanged, so it releases no version.
