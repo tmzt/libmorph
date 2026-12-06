@@ -86,7 +86,40 @@ pub fn run<A: crate::MorphApp>(
     script: &Script,
     run: ScriptRun,
 ) -> Result<Report, crate::MorphError> {
-    crate::runner::run_script::<A>(script, run)
+    crate::runner::run_script::<A>(script, run, None)
+}
+
+/// As [`run`], in the window `launch` chooses (feature `desktop`): a
+/// [`Window::Desktop`](crate::Window::Desktop) runs headless at its size in
+/// points, at one pixel a point, with no emulated device, overlay or safe
+/// area, as a desktop window has none. A
+/// [`WindowSize::Fraction`](crate::WindowSize::Fraction) is of 1280 × 800.
+///
+/// # Errors
+///
+/// As [`run`].
+#[cfg(all(script_runner, feature = "desktop"))]
+pub fn run_with<A: crate::MorphApp>(
+    script: &Script,
+    run: ScriptRun,
+    launch: crate::Launch,
+) -> Result<Report, crate::MorphError> {
+    crate::runner::run_script::<A>(script, run, desktop_size(launch.window))
+}
+
+/// A desktop window's size in points (and pixels) for a scripted run.
+#[cfg(all(script_runner, feature = "desktop"))]
+pub(crate) fn desktop_size(window: crate::Window) -> Option<(u32, u32)> {
+    match window {
+        crate::Window::Desktop(desktop) => {
+            let (width, height) = desktop.size.logical(None);
+            Some((
+                width.round().max(1.0) as u32,
+                height.round().max(1.0) as u32,
+            ))
+        }
+        crate::Window::Emulated => None,
+    }
 }
 
 /// An app's answer to a script line it was handed
@@ -160,6 +193,13 @@ pub enum Command {
     /// Accepted while suspended, where it sets the size the next `resume`
     /// attaches at.
     Geometry { width: u32, height: u32 },
+    /// `resize <width> <height>`: the window is resized to this many
+    /// logical points, as a desktop window is by its user: the surface
+    /// follows and [`MorphApp::on_resize`](crate::MorphApp::on_resize)
+    /// hears the new size. Points are pixels at the run's pixel ratio (one
+    /// in a desktop run, the device's otherwise). Accepted while suspended,
+    /// where it sets the size the next `resume` attaches at.
+    Resize { width: u32, height: u32 },
     /// `suspend`: the surface goes away.
     Suspend,
     /// `resume`: a new surface; the context's
@@ -447,6 +487,11 @@ pub(crate) enum Action {
         width: u32,
         height: u32,
     },
+    /// In logical points.
+    Resize {
+        width: u32,
+        height: u32,
+    },
     Suspend,
     Resume,
     Exit,
@@ -612,6 +657,18 @@ impl Planner {
                 }
                 self.suspended = false;
                 self.push(line, Action::Resume);
+            }
+            Command::Resize { width, height } => {
+                if *width == 0 || *height == 0 {
+                    return Err("`resize` takes a width and height above zero".into());
+                }
+                self.push(
+                    line,
+                    Action::Resize {
+                        width: *width,
+                        height: *height,
+                    },
+                );
             }
             Command::Exit => self.push(line, Action::Exit),
             Command::LowMemory => self.push(line, Action::LowMemory),
@@ -783,6 +840,7 @@ const BUILTIN_VERBS: &[&str] = &[
     "key",
     "screenshot",
     "geometry",
+    "resize",
     "suspend",
     "resume",
     "exit",
@@ -927,6 +985,13 @@ fn parse_command(words: &[&str]) -> Result<Command, String> {
         "geometry" => {
             arity(&[2], "geometry <width> <height>")?;
             Command::Geometry {
+                width: number(args[0])?,
+                height: number(args[1])?,
+            }
+        }
+        "resize" => {
+            arity(&[2], "resize <width> <height>")?;
+            Command::Resize {
                 width: number(args[0])?,
                 height: number(args[1])?,
             }
@@ -1180,6 +1245,38 @@ mod tests {
             );
         }
         for source in ["geometry 0 128", "geometry 64 0"] {
+            let (line, message) = rejected(source);
+            assert_eq!(line, 1, "{source}");
+            assert!(message.contains("above zero"), "{source}: {message}");
+        }
+    }
+
+    #[test]
+    fn resize_takes_points_and_works_while_suspended() {
+        assert_eq!(
+            actions("resize 800 600\nsuspend\nresize 1440 900\nresume"),
+            [
+                Action::Resize {
+                    width: 800,
+                    height: 600
+                },
+                Action::Suspend,
+                Action::Resize {
+                    width: 1440,
+                    height: 900
+                },
+                Action::Resume,
+            ]
+        );
+        for source in ["resize", "resize 64", "resize 64 128 2", "resize wide 128"] {
+            let (line, message) = rejected(source);
+            assert_eq!(line, 1, "{source}");
+            assert!(
+                message.contains("usage: resize") || message.contains("whole number"),
+                "{source}: {message}"
+            );
+        }
+        for source in ["resize 0 128", "resize 64 0"] {
             let (line, message) = rejected(source);
             assert_eq!(line, 1, "{source}");
             assert!(message.contains("above zero"), "{source}: {message}");

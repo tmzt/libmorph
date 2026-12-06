@@ -15,7 +15,13 @@ use crate::script::{Action, Report, Screenshot, Script, ScriptError, ScriptReply
 use crate::{Audio, MorphApp, MorphContext, MorphError, SafeArea};
 
 /// See [`crate::script::run`].
-pub(crate) fn run<A: MorphApp>(script: &Script, run: ScriptRun) -> Result<Report, MorphError> {
+///
+/// `desktop` is a desktop window's size in points, run at one pixel a point.
+pub(crate) fn run<A: MorphApp>(
+    script: &Script,
+    run: ScriptRun,
+    desktop: Option<(u32, u32)>,
+) -> Result<Report, MorphError> {
     let dir = run.out.create().map_err(ScriptError::Io)?;
     println!("libmorph: output {}", dir.display());
 
@@ -28,7 +34,18 @@ pub(crate) fn run<A: MorphApp>(script: &Script, run: ScriptRun) -> Result<Report
         gpu::bring_up(instance, None, request, A::limits, A::MEMORY_HINTS).await
     })?;
     let adapter = gpu.opened.adapter.get_info();
-    let spec = run.spec;
+    let mut spec = run.spec;
+    if let Some((width, height)) = desktop {
+        // The host, as a desktop window reports it (runner/winit.rs, `place`).
+        spec.id = "desktop";
+        spec.name = "Desktop";
+        spec.geometry.width = width;
+        spec.geometry.height = height;
+        spec.pixel_ratio = 1.0;
+        spec.insets = libdevice::SystemInsets::default();
+        spec.cutouts = &[];
+        spec.corners = libdevice::Corners::default();
+    }
     let size = (spec.geometry.width, spec.geometry.height);
     // Asked as on every host, but scripted runs stay silent.
     let _ = super::audio_setup::<A>();
@@ -48,7 +65,7 @@ pub(crate) fn run<A: MorphApp>(script: &Script, run: ScriptRun) -> Result<Report
 
     let fps = script.fps();
     let mut shell = Shell::<A>::start_offscreen(ctx, size, Duration::from_secs(1) / fps);
-    if run.overlay {
+    if run.overlay && desktop.is_none() {
         shell.enable_overlay();
     }
     let mut manifest = Manifest {
@@ -156,6 +173,18 @@ fn play<A: MorphApp>(
                     shell.ctx.spec.geometry.height,
                 ) = (width, height);
                 shell.resize((width, height));
+            }
+            Action::Resize { width, height } => {
+                let ratio = shell.ctx.spec.pixel_ratio;
+                let pixels = |points: u32| ((points as f32 * ratio).round() as u32).max(1);
+                let size = (pixels(width), pixels(height));
+                shell.ctx.surface_size = size;
+                (
+                    shell.ctx.spec.geometry.width,
+                    shell.ctx.spec.geometry.height,
+                ) = size;
+                shell.resize(size);
+                shell.resized(crate::Resize::from_physical(size, ratio));
             }
             Action::Suspend => shell.detach(),
             Action::Resume => shell.attach_offscreen(),

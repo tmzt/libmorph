@@ -114,7 +114,7 @@ fn start<A: MorphApp>(app_window: Option<WindowChoice>) -> Result<(), MorphError
 
     #[cfg(not(target_arch = "wasm32"))]
     if let Some(path) = launch.script.clone() {
-        return run_script::<A>(launch, &path);
+        return run_script::<A>(launch, &path, app_window);
     }
 
     let mode = mode(app_window, &launch);
@@ -165,7 +165,21 @@ fn start<A: MorphApp>(app_window: Option<WindowChoice>) -> Result<(), MorphError
 /// The script is loaded and checked before any GPU work.
 #[cfg(not(target_arch = "wasm32"))]
 #[cfg_attr(not(script_runner), allow(clippy::extra_unused_type_parameters))]
-fn run_script<A: MorphApp>(launch: Startup, path: &std::path::Path) -> Result<(), MorphError> {
+fn run_script<A: MorphApp>(
+    launch: Startup,
+    path: &std::path::Path,
+    app_window: Option<WindowChoice>,
+) -> Result<(), MorphError> {
+    #[cfg(all(script_runner, feature = "desktop"))]
+    let desktop = crate::script::desktop_size(crate::window::overridden(
+        app_window.unwrap_or(crate::Window::Emulated),
+        launch.options.window,
+    ));
+    #[cfg(not(all(script_runner, feature = "desktop")))]
+    let desktop: Option<(u32, u32)> = {
+        let _ = app_window;
+        None
+    };
     #[cfg(script_runner)]
     {
         use crate::script::{OutDir, Script, ScriptRun};
@@ -173,7 +187,7 @@ fn run_script<A: MorphApp>(launch: Startup, path: &std::path::Path) -> Result<()
         let out = launch
             .out
             .map_or_else(|| OutDir::for_script(path), OutDir::Exact);
-        crate::script::run::<A>(
+        crate::runner::run_script::<A>(
             &script,
             ScriptRun {
                 spec: launch.spec,
@@ -182,12 +196,13 @@ fn run_script<A: MorphApp>(launch: Startup, path: &std::path::Path) -> Result<()
                 fallback_adapter: launch.options.fallback_adapter,
                 args: launch.args,
             },
+            desktop,
         )?;
         Ok(())
     }
     #[cfg(not(script_runner))]
     {
-        let _ = (launch.out, path);
+        let _ = (launch.out, path, desktop);
         Err(crate::script::ScriptError::Disabled.into())
     }
 }
@@ -997,8 +1012,10 @@ impl<A: MorphApp> Handler<A> {
                                 let action = shell.ctx.text_input_options.action;
                                 shell.text_input(crate::TextInputEvent::Action(action));
                             }
-                            // ⌘ with a key edits rather than types.
-                            WinitKey::Character(c) if shell.ctx.modifiers.command => {
+                            // In a desktop window, ⌘ with a key edits rather than types.
+                            WinitKey::Character(c)
+                                if shell.ctx.modifiers.command && self.mode.desktop() =>
+                            {
                                 if let Some(key) = c.chars().next() {
                                     shell.edit_key(
                                         key.to_ascii_lowercase(),
@@ -1106,7 +1123,7 @@ mod tests {
     #[test]
     fn script_without_the_feature_is_disabled() {
         let launch = Startup::from_args(["app", "--morph-script", "x.morph"]).unwrap();
-        let error = run_script::<Never>(launch, std::path::Path::new("x.morph")).unwrap_err();
+        let error = run_script::<Never>(launch, std::path::Path::new("x.morph"), None).unwrap_err();
         assert!(matches!(
             error,
             crate::MorphError::Script(crate::script::ScriptError::Disabled)
@@ -1121,7 +1138,7 @@ mod tests {
         let path = dir.join("bad.morph");
         std::fs::write(&path, "frames 1\nscreenshot a\nscreenshot a\n").unwrap();
         let launch = Startup::from_args(["app"]).unwrap();
-        let error = run_script::<Never>(launch, &path).unwrap_err();
+        let error = run_script::<Never>(launch, &path, None).unwrap_err();
         assert!(matches!(
             error,
             crate::MorphError::Script(crate::script::ScriptError::Parse { line: 3, .. })

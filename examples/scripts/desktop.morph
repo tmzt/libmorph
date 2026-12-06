@@ -1,0 +1,12 @@
+# The desktop example (feature `desktop`) at its Compact size, then
+# resized narrower and wider, as its user would drag it.
+#   cargo run --example desktop --features desktop,script -- \
+#       --morph-script examples/scripts/desktop.morph
+frames 5
+screenshot compact
+resize 800 600
+frames 5
+screenshot small
+resize 1440 900
+frames 5
+screenshot large
