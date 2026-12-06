@@ -96,8 +96,11 @@ impl DesktopDemo {
                 continue;
             }
             let shade = 0.25 + 0.5 * (row as f32 / ROWS as f32);
+            // A row scrolled partly above the list is cut at its top, so it
+            // never reaches into the gap below the button.
+            let clipped = (top - y).max(0.0);
             rects.push(Rect {
-                rect: [MARGIN * s, y, width, ROW_HEIGHT * s],
+                rect: [MARGIN * s, y + clipped, width, ROW_HEIGHT * s - clipped],
                 color: [0.15, shade, 0.9 - shade * 0.6, 1.0],
             });
         }
