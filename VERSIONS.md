@@ -802,3 +802,36 @@ libmobile 0.5.6 to 0.5.8 (compatible), with libmorph 0.13.0. A patch bump.
   0.5.8. An app's APK now carries libmobile's pointer icon plugin, and
   its hidden text field takes focus only while text input is active, so
   a hardware keyboard's keys reach the app.
+
+## libmorph 0.13.0 — 2026-12-06 (tag `v0.13.0`)
+
+Large Android screens, keyboards and mice, and several desktop windows
+(plan `docs/design/20261206_01_LARGE_SCREENS_AND_WINDOWS_PLAN.md`). Not
+strictly additive, so a minor bump:
+
+- **Breaking:** `DesktopWindow` has a new public field `at:
+  Option<SavedFrame>`, so a struct literal of it must name the field.
+  `DesktopWindow::new` sets it to `None`, and `DesktopWindow::at(frame)`
+  sets it.
+- Changed: on Android, `MorphApp::on_resize` is called when the window
+  is made and whenever its size or scale changes (turning the device,
+  split screen, pop-up windows), as it is on the desktop.
+- Changed: on Android, a hardware keyboard's keys reach `on_key` with
+  `ctx.modifiers()` set, and a mouse or touchpad's wheel, hover and
+  right button reach `on_scroll`, `on_hover` and `on_secondary_click`
+  rather than `on_touch`. `ctx.set_cursor` sets the pointer's shape.
+- Changed: the dependency libmobile 0.5.6 to 0.5.8 (compatible).
+- Added: `Key` (`#[non_exhaustive]`) gains `Up`, `Down`, `Left`,
+  `Right`, `Enter`, `Tab`, `Backspace` and `Delete`, on every host, and
+  the script key names `up`, `down`, `left`, `right`, `enter`, `tab`,
+  `backspace` and `delete`.
+- Added: `Modifiers::shortcut()`: command on macOS, control elsewhere.
+- Added, under the feature `desktop`: several windows for one app on
+  macOS. `WindowId` (`MAIN` for the first), `MorphContext::open_window
+  (DesktopWindow) -> Option<WindowId>` (`None` where an app has one
+  window, as on Android), `close_window`, `set_window_title`,
+  `windows()`, `window()` (the window an event or frame is for),
+  `focused_window()` and `window_frame(id)`, and the provided method
+  `MorphApp::on_window_closed`. `SavedFrame` is public
+  (`#[non_exhaustive]`, `new(x, y, width, height)`). macOS adds no tabs
+  of its own, and the Window menu lists every window.
