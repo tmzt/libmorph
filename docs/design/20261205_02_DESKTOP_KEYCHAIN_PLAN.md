@@ -365,3 +365,34 @@ Keychain even after Always Allow, and that the Keychain's dialogs named
    tagged `v0.13.1`, after checking the tag is unused, and pushed.
 
 Nothing else in the plan changes.
+
+## Amendment — 2026-12-06 17:42 EST: the key namespace without a move, and its default named correctly
+
+On the owner's instruction of 2026-12-06: "as this hasn't been deployed
+anywhere, moving the keychain on MacOS is not necessary", and that the
+Keychain's dialogs must not name libmorph, "an internal detail of the
+software". This corrects and replaces parts of the 17:39 amendment's
+item 1 and item 4:
+
+1. **The default, named correctly.** The 17:39 amendment called the
+   default `libmorph.<APP_ID>`. It is `libmorph.<SECURE_STORE_ID>` (the
+   executable's file stem when `SECURE_STORE_ID` is empty), as
+   `secure_store::namespace` builds it today. On macOS it names the
+   secure store's Keychain service and the key store's, which is
+   `<namespace>.keys`; on Android it names the key store's vault only.
+   `KEY_NAMESPACE`, when set, takes its place in each, unprefixed.
+2. **No move.** The "Moving once" bullet is dropped. Setting
+   `KEY_NAMESPACE` starts an empty store under the new name; items under
+   the default stay where they are. Nothing listed in the stores today
+   could find them (no layer can list a namespace's items), and no app
+   that sets it has been deployed.
+3. **Nothing of libmorph's own in the Keychain.** With `KEY_NAMESPACE`
+   set, every Keychain service, account and label of the app's items
+   comes from the app: its namespace (and `.keys`) and its item and key
+   names.
+4. **Step 7's Done when** becomes: with `KEY_NAMESPACE` set in the
+   securestore example, a run stores and reads its items under the
+   example's namespace and `<namespace>.keys`, and no Keychain item or
+   dialog of the example contains "libmorph"; unit tests cover the empty
+   and set namespaces; libmorph 0.13.1 is tagged `v0.13.1`, after
+   checking the tag is unused, and pushed.
