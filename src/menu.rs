@@ -78,7 +78,8 @@ pub enum StandardItem {
 
 /// The modifier keys held, as
 /// [`MorphContext::modifiers`](crate::MorphContext::modifiers) reads them. Kept by the desktop
-/// runner; on Android and the web none are reported.
+/// runner, and on Android from a hardware keyboard's or mouse's events
+/// (Meta as `command`); on the web none are reported.
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 #[non_exhaustive]
 pub struct Modifiers {
@@ -88,6 +89,19 @@ pub struct Modifiers {
     pub alt: bool,
     /// ⌘ on macOS; the Windows or Super key elsewhere.
     pub command: bool,
+}
+
+impl Modifiers {
+    /// The host's shortcut modifier is held: ⌘ on macOS, Ctrl elsewhere
+    /// (plan 20261206_01, decision 2). An app's own shortcuts, such as a
+    /// new tab, test this rather than one key.
+    pub fn shortcut(&self) -> bool {
+        if cfg!(target_os = "macos") {
+            self.command
+        } else {
+            self.control
+        }
+    }
 }
 
 #[cfg(test)]

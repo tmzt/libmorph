@@ -1,7 +1,7 @@
 ---
 title: Large Android screens, keyboards and mice, and several desktop windows
 date: 2026-12-06
-status: Draft
+status: In implementation
 covers:
   - "Android tablets and other large windows (split screen, pop-up
     windows, DeX): `on_resize` on Android, as a desktop window has it"
@@ -157,3 +157,10 @@ window, and libmorph opens only one.
 The owner approved this plan on 2026-12-06 ("approve and build"). It
 stays `Draft` until its first implementing commit, which sets
 `In implementation` and makes it immutable. Nothing else in it changes.
+
+## Amendment — 2026-12-06 16:06 EST: implementation started
+
+Implementation has started: steps 1 to 4 are in the commit that adds
+this amendment. The document is now immutable, and changes only on the
+owner's explicit instruction. Departures needed on the way are recorded
+in `CHANGES.md`.

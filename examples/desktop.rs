@@ -1,18 +1,20 @@
 //! A desktop window (feature `desktop`) with a list that scrolls with the
-//! wheel and the trackpad, and a button that shows the hand cursor and
+//! wheel, the trackpad and a drag, and a button that shows the hand cursor and
 //! changes colour when clicked. A right click logs where it was.
 //!
-//! It turns on the standard Settings item, Edit menu and Window menu.
+//! It turns on the standard Settings item, Edit menu and Window menu. N
+//! opens another window (macOS), each drawing and scrolling on its own.
 //! E starts a text field (its text is logged; Escape ends it), where Cut,
 //! Copy and Paste act on the text; outside it, ⌘ keys are logged as keys.
 //!
 //! `cargo run --example desktop --features desktop` (macOS; elsewhere it
-//! runs in the emulated device).
+//! runs in the emulated device). On Android it is
+//! `examples/android/build.sh desktop --install`, for a tablet, a keyboard
+//! and a mouse.
 
 use libmorph::{
-    Cursor, DesktopWindow, Frame, Key, KeyStatus, Launch, MorphApp, MorphContext, RenderStatus,
-    Resize, StandardItem, TextInputEvent, TextInputOptions, Touch, TouchPhase, Window, WindowSize,
-    wgpu,
+    Cursor, Frame, Key, KeyStatus, MorphApp, MorphContext, RenderStatus, Resize, StandardItem,
+    TextInputEvent, TextInputOptions, Touch, TouchPhase, wgpu,
 };
 
 /// Rows of the list, in points.
@@ -38,13 +40,15 @@ struct Gpu {
     screen: wgpu::Buffer,
 }
 
-struct DesktopDemo {
+pub struct DesktopDemo {
     gpu: Option<Gpu>,
     /// How far the list is scrolled, in physical pixels.
     offset: f32,
     scale: f32,
     pressed: bool,
     clicks: u32,
+    /// A finger or the mouse dragging the list: its touch id and last y.
+    drag: Option<(u64, f32)>,
 }
 
 const MAX_RECTS: usize = ROWS + 1;
@@ -199,6 +203,7 @@ impl MorphApp for DesktopDemo {
             scale,
             pressed: false,
             clicks: 0,
+            drag: None,
         }
     }
 
@@ -265,9 +270,25 @@ impl MorphApp for DesktopDemo {
         }
     }
 
-    fn on_touch(&mut self, _ctx: &mut MorphContext, touch: Touch) {
+    /// A press on the button clicks it; a drag anywhere else scrolls the
+    /// list, as a finger does on a tablet.
+    fn on_touch(&mut self, ctx: &mut MorphContext, touch: Touch) {
         match touch.phase {
-            TouchPhase::Started => self.pressed = self.over_button(touch.x, touch.y),
+            TouchPhase::Started if self.over_button(touch.x, touch.y) => self.pressed = true,
+            TouchPhase::Started => {
+                if self.drag.is_none() {
+                    self.drag = Some((touch.id, touch.y));
+                }
+            }
+            TouchPhase::Moved => {
+                if let Some((id, last)) = self.drag
+                    && id == touch.id
+                {
+                    self.offset -= touch.y - last;
+                    self.clamp(ctx.surface_size().1);
+                    self.drag = Some((id, touch.y));
+                }
+            }
             TouchPhase::Ended if self.pressed => {
                 self.pressed = false;
                 if self.over_button(touch.x, touch.y) {
@@ -275,8 +296,13 @@ impl MorphApp for DesktopDemo {
                     log::info!("button clicked ({})", self.clicks);
                 }
             }
-            TouchPhase::Cancelled | TouchPhase::Ended => self.pressed = false,
-            TouchPhase::Moved => {}
+            TouchPhase::Cancelled | TouchPhase::Ended => {
+                self.pressed = false;
+                if self.drag.is_some_and(|(id, _)| id == touch.id) {
+                    self.drag = None;
+                    log::info!("dragged to {:.0}", self.offset);
+                }
+            }
         }
     }
 
@@ -287,17 +313,35 @@ impl MorphApp for DesktopDemo {
     fn on_key(&mut self, ctx: &mut MorphContext, key: Key) -> KeyStatus {
         let modifiers = ctx.modifiers();
         log::info!(
-            "key {key:?}{}{}",
+            "key {key:?}{}{}{}{}",
             if modifiers.command {
                 " with command"
             } else {
                 ""
             },
+            if modifiers.control {
+                " with control"
+            } else {
+                ""
+            },
             if modifiers.shift { " and shift" } else { "" },
+            if modifiers.shortcut() {
+                " (shortcut)"
+            } else {
+                ""
+            },
         );
         if key == Key::Character('e') && !modifiers.command {
             ctx.start_text_input("", &TextInputOptions::default());
             log::info!("text input started");
+        }
+        #[cfg(feature = "desktop")]
+        if key == Key::Character('n') && !modifiers.command {
+            let desktop = libmorph::DesktopWindow::new(libmorph::WindowSize::Compact);
+            match ctx.open_window(desktop) {
+                Some(id) => log::info!("opened window {id:?}"),
+                None => log::info!("only one window here"),
+            }
         }
         KeyStatus::Handled
     }
@@ -310,9 +354,18 @@ impl MorphApp for DesktopDemo {
         log::info!("right click at ({x:.0}, {y:.0})");
     }
 
+    #[cfg(feature = "desktop")]
+    fn on_window_closed(&mut self, _ctx: &mut MorphContext, id: libmorph::WindowId) {
+        log::info!("window {id:?} closed");
+    }
+
     fn on_resize(&mut self, ctx: &mut MorphContext, size: Resize) {
+        #[cfg(feature = "desktop")]
+        let window = format!(" ({:?})", ctx.window());
+        #[cfg(not(feature = "desktop"))]
+        let window = "";
         log::info!(
-            "resized to {}x{} at {}",
+            "resized to {}x{} at {}{window}",
             size.width,
             size.height,
             size.scale_factor
@@ -322,7 +375,10 @@ impl MorphApp for DesktopDemo {
     }
 }
 
+#[cfg(not(target_os = "android"))]
+#[allow(dead_code)] // Android includes this file as a module (examples/android/desktop).
 fn main() -> Result<(), libmorph::MorphError> {
+    use libmorph::{DesktopWindow, Launch, Window, WindowSize};
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     libmorph::run_with::<DesktopDemo>(Launch::new(Window::Desktop(DesktopWindow::new(
         WindowSize::Compact,

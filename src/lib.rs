@@ -94,7 +94,7 @@ pub use runner::run;
 #[cfg(all(feature = "desktop", not(target_os = "android")))]
 pub use runner::run_with;
 #[cfg(feature = "desktop")]
-pub use window::{DesktopWindow, Launch, Window, WindowSize};
+pub use window::{DesktopWindow, Launch, SavedFrame, Window, WindowId, WindowSize};
 
 #[cfg(all(target_os = "android", feature = "mobile"))]
 pub use libmobile::android::AndroidApp;

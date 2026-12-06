@@ -20,6 +20,9 @@ use crate::input::{MouseOutput, MouseTouch, key_from_winit};
 use crate::input::{PadMapping, PadTouch};
 use crate::{GpuError, MorphApp, MorphContext, MorphError, SafeArea, Touch, TouchPhase};
 
+#[cfg(all(feature = "desktop", target_os = "macos"))]
+mod windows;
+
 /// The GPU, and the surface it was chosen for, once bring-up finishes.
 type Boot = Result<(BringUp, wgpu::Surface<'static>), GpuError>;
 
@@ -146,6 +149,10 @@ fn start<A: MorphApp>(app_window: Option<WindowChoice>) -> Result<(), MorphError
         cursor: crate::Cursor::Arrow,
         #[cfg(all(feature = "desktop", target_os = "macos"))]
         menus: None,
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        others: Vec::new(),
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        active: crate::WindowId::MAIN,
     };
 
     #[cfg(not(target_arch = "wasm32"))]
@@ -230,6 +237,12 @@ struct Handler<A> {
     /// The menus last installed in a desktop window.
     #[cfg(all(feature = "desktop", target_os = "macos"))]
     menus: Option<crate::Menus>,
+    /// The app's other desktop windows, while not active (`windows.rs`).
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    others: Vec<windows::Other>,
+    /// The window whose state is in the context and `window`.
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    active: crate::WindowId,
 }
 
 /// Trackpad fingers as touches (macOS).
@@ -277,6 +290,8 @@ impl<A: MorphApp> Handler<A> {
         if let Some(shell) = self.shell.take() {
             shell.shutdown();
         }
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        self.others.clear();
         #[cfg(target_os = "macos")]
         {
             self.pad.reader = None;
@@ -323,7 +338,9 @@ impl<A: MorphApp> Handler<A> {
     /// Keep a desktop window's frame for the next run, if the app asked.
     fn save_frame(&self) {
         #[cfg(all(feature = "desktop", target_os = "macos"))]
-        if let (Some(path), Some(window)) = (&self.frame_file, &self.window) {
+        if let (Some(path), Some(window)) =
+            (&self.frame_file, self.window_of(crate::WindowId::MAIN))
+        {
             let scale = window.scale_factor();
             let Ok(position) = window.inner_position() else {
                 return;
@@ -344,9 +361,13 @@ impl<A: MorphApp> Handler<A> {
 
     /// Called after every event that reaches the app.
     fn check_exit(&mut self, event_loop: &ActiveEventLoop) {
-        #[cfg(all(feature = "desktop", target_os = "macos"))]
-        self.apply_menus();
         self.apply_cursor();
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        {
+            self.apply_windows(event_loop);
+            self.go_home();
+            self.apply_menus();
+        }
         if self.shell.as_ref().is_some_and(Shell::exit_requested) {
             self.shutdown(event_loop);
         }
@@ -360,6 +381,9 @@ impl<A: MorphApp> Handler<A> {
         let spec = &launch.spec;
         #[cfg(all(feature = "desktop", target_os = "macos"))]
         if let Mode::Desktop(desktop) = self.mode {
+            // An app's own tabs are the only tabs: macOS adds none.
+            use winit::platform::macos::ActiveEventLoopExtMacOS;
+            event_loop.set_allows_automatic_window_tabbing(false);
             return desktop_window(event_loop, &desktop, self.frame_file.as_deref());
         }
         let attributes =
@@ -452,6 +476,10 @@ impl<A: MorphApp> Handler<A> {
             crate::Audio::open(super::audio_setup::<A>()),
         );
         place(&mut ctx, &window, size, self.mode);
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        {
+            ctx.windows.enabled = self.mode.desktop();
+        }
         #[cfg(not(target_arch = "wasm32"))]
         {
             (ctx.data_dir, ctx.cache_dir) = crate::storage::desktop(A::APP_ID);
@@ -474,6 +502,8 @@ impl<A: MorphApp> Handler<A> {
                     shell
                 };
                 self.shell = Some(shell);
+                #[cfg(all(feature = "desktop", target_os = "macos"))]
+                self.record_frame();
                 window.request_redraw();
             }
             Err(error) => self.fail(event_loop, error),
@@ -748,9 +778,27 @@ impl<A: MorphApp> ApplicationHandler<Ready> for Handler<A> {
         if let Some(shell) = self.shell.take() {
             shell.shutdown();
         }
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        self.others.clear();
     }
 
-    fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+    fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        {
+            if !self.activate_winit(id) {
+                return;
+            }
+            if let (WindowEvent::Focused(focused), Some(shell)) = (&event, &mut self.shell) {
+                let windows = &mut shell.ctx.windows;
+                if *focused {
+                    windows.focused = Some(self.active);
+                } else if windows.focused == Some(self.active) {
+                    windows.focused = None;
+                }
+            }
+        }
+        #[cfg(not(all(feature = "desktop", target_os = "macos")))]
+        let _ = id;
         self.handle_window_event(event_loop, event);
         self.check_exit(event_loop);
     }
@@ -875,13 +923,32 @@ impl<A: MorphApp> Handler<A> {
         }
     }
 
+    /// The active window is the one the app started with, or the app has
+    /// only one: its hiding suspends the app. Another window's does not.
+    fn primary(&self) -> bool {
+        #[cfg(all(feature = "desktop", target_os = "macos"))]
+        return self.active == crate::WindowId::MAIN;
+        #[cfg(not(all(feature = "desktop", target_os = "macos")))]
+        true
+    }
+
     fn handle_window_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
         match event {
+            #[cfg(all(feature = "desktop", target_os = "macos"))]
+            WindowEvent::CloseRequested if self.mode.desktop() => {
+                self.close_active(event_loop, true);
+            }
             WindowEvent::CloseRequested => self.shutdown(event_loop),
+            #[cfg(all(feature = "desktop", target_os = "macos"))]
+            WindowEvent::Moved(_) => self.record_frame(),
             WindowEvent::Resized(size) => {
                 self.resized((size.width, size.height));
+                #[cfg(all(feature = "desktop", target_os = "macos"))]
+                self.record_frame();
                 // Minimising is reported as a resize on some desktops.
-                if let Some(minimized) = self.window.as_ref().and_then(|w| w.is_minimized()) {
+                if self.primary()
+                    && let Some(minimized) = self.window.as_ref().and_then(|w| w.is_minimized())
+                {
                     self.occluded(event_loop, minimized);
                 }
             }
@@ -890,13 +957,24 @@ impl<A: MorphApp> Handler<A> {
                     self.resized((size.width, size.height));
                 }
             }
-            WindowEvent::Occluded(occluded) => self.occluded(event_loop, occluded),
+            WindowEvent::Occluded(occluded) if self.primary() => {
+                self.occluded(event_loop, occluded);
+            }
+            WindowEvent::Occluded(_) => {}
             WindowEvent::RedrawRequested => {
                 #[cfg(target_os = "macos")]
                 self.drain_pad();
+                // `update` runs once a frame: in the frames of the window
+                // calls for the app see (plan 20261206_01, decision 4).
+                #[cfg(all(feature = "desktop", target_os = "macos"))]
+                let held = self.active != self.home();
                 let (Some(shell), Some(window)) = (&mut self.shell, &self.window) else {
                     return;
                 };
+                #[cfg(all(feature = "desktop", target_os = "macos"))]
+                {
+                    shell.update_held = held;
+                }
                 if shell.frame() == FrameStatus::Lost {
                     match shell.instance().create_surface(window.clone()) {
                         Ok(surface) => {

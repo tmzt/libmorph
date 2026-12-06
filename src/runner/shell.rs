@@ -110,6 +110,10 @@ pub(crate) struct Shell<A> {
     /// The runner asked for the overlay: rebuilt after a restore.
     #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
     overlay_wanted: bool,
+    /// The next frame draws without `update`: another window's frame, when
+    /// the main window's frames already run it (plan 20261206_01,
+    /// decision 4).
+    pub update_held: bool,
 }
 
 impl<A: MorphApp> Shell<A> {
@@ -171,6 +175,7 @@ impl<A: MorphApp> Shell<A> {
             overlay: None,
             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
             overlay_wanted: false,
+            update_held: false,
         };
         shell.disk_start();
         shell
@@ -606,6 +611,31 @@ impl<A: MorphApp> Shell<A> {
         self.ctx.save_pipeline_cache();
     }
 
+    /// Another desktop window's surface, configured on the device as the
+    /// main one is, with no lifecycle hooks: the app is not resumed by a
+    /// window opening (plan 20261206_01, decision 4).
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    pub fn configure_window(
+        &self,
+        surface: wgpu::Surface<'static>,
+        size: (u32, u32),
+    ) -> Option<Target> {
+        let config = self.ctx.device.as_ref()?.configure(
+            &surface,
+            size,
+            Some(self.ctx.surface_format),
+            A::SRGB_SURFACE,
+            Self::wgpu_config(),
+        )?;
+        Some(Target::Surface(surface, config))
+    }
+
+    /// The user closed one of the app's windows.
+    #[cfg(all(feature = "desktop", target_os = "macos"))]
+    pub fn window_closed(&mut self, id: crate::WindowId) {
+        self.app.on_window_closed(&mut self.ctx, id);
+    }
+
     /// Log the allocator report once, `at` a point of the lifecycle.
     pub fn gpu_report(&self, at: &str) {
         log::info!("{}", crate::gpu::report_line(at, self.ctx.device()));
@@ -720,17 +750,18 @@ impl<A: MorphApp> Shell<A> {
         }
     }
 
-    #[cfg(not(target_os = "android"))]
-    /// The wheel or the trackpad scrolled (desktop window).
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    /// The wheel or the trackpad scrolled (a desktop window, or a mouse
+    /// on Android).
+    #[cfg_attr(not(any(feature = "desktop", target_os = "android")), allow(dead_code))]
     pub fn scroll(&mut self, dx: f32, dy: f32, phase: crate::TouchPhase) {
         if self.input_allowed() {
             self.app.on_scroll(&mut self.ctx, dx, dy, phase);
         }
     }
 
-    /// The right button was pressed (desktop window).
-    #[cfg_attr(not(feature = "desktop"), allow(dead_code))]
+    /// The right button was pressed (a desktop window, or a mouse on
+    /// Android).
+    #[cfg_attr(not(any(feature = "desktop", target_os = "android")), allow(dead_code))]
     pub fn secondary_click(&mut self, x: f32, y: f32) {
         if self.input_allowed() {
             self.app.on_secondary_click(&mut self.ctx, x, y);
@@ -927,6 +958,9 @@ impl<A: MorphApp> Shell<A> {
         self.camera_events();
         self.media_events();
         self.disk_events();
+        if std::mem::take(&mut self.update_held) {
+            return;
+        }
         let now = Instant::now();
         let dt = self.fixed_dt.unwrap_or(now - self.last_frame);
         self.last_frame = now;

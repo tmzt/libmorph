@@ -169,7 +169,7 @@ pub enum Command {
     },
     /// `hover <x> <y>`.
     Hover(f32, f32),
-    /// `key <escape|back|space|character|U+XXXX>`.
+    /// `key <escape|back|space|up|down|left|right|enter|tab|backspace|delete|character|U+XXXX>`.
     Key(Key),
     /// `screenshot [<name>]`: the last rendered frame to `<name>.png`.
     Screenshot(Option<String>),
@@ -1149,6 +1149,14 @@ fn key(word: &str) -> Result<Key, String> {
         "escape" => return Ok(Key::Escape),
         "back" => return Ok(Key::Back),
         "space" => return Ok(Key::Character(' ')),
+        "up" => return Ok(Key::Up),
+        "down" => return Ok(Key::Down),
+        "left" => return Ok(Key::Left),
+        "right" => return Ok(Key::Right),
+        "enter" => return Ok(Key::Enter),
+        "tab" => return Ok(Key::Tab),
+        "backspace" => return Ok(Key::Backspace),
+        "delete" => return Ok(Key::Delete),
         _ => {}
     }
     if let Some(hex) = word.strip_prefix("U+").or_else(|| word.strip_prefix("u+"))
@@ -1635,12 +1643,20 @@ mod tests {
         assert_eq!(key("Escape"), Key::Escape);
         assert_eq!(key("BACK"), Key::Back);
         assert_eq!(key("space"), Key::Character(' '));
+        assert_eq!(key("Up"), Key::Up);
+        assert_eq!(key("down"), Key::Down);
+        assert_eq!(key("left"), Key::Left);
+        assert_eq!(key("right"), Key::Right);
+        assert_eq!(key("enter"), Key::Enter);
+        assert_eq!(key("tab"), Key::Tab);
+        assert_eq!(key("backspace"), Key::Backspace);
+        assert_eq!(key("delete"), Key::Delete);
         assert_eq!(key("e"), Key::Character('e'));
         assert_eq!(key("é"), Key::Character('é'));
         assert_eq!(key("U+0020"), Key::Character(' '));
         assert_eq!(key("u+1F600"), Key::Character('😀'));
         assert_eq!(key("U+0023"), Key::Character('#'));
-        for bad in ["enter", "U+D800", "U+110000", "U+", "ab"] {
+        for bad in ["home", "U+D800", "U+110000", "U+", "ab"] {
             let (line, message) = rejected(&format!("key {bad}"));
             assert_eq!(line, 1);
             assert!(message.contains("unknown key"), "{bad}: {message}");

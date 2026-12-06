@@ -4,7 +4,8 @@
 
 use libmobile::MobileEvent;
 use libmobile::android::android_activity::input::{
-    KeyAction, KeyEvent, Keycode, MotionAction, MotionEvent,
+    Axis, Button, KeyAction, KeyEvent, KeyMapChar, Keycode, MetaState, MotionAction, MotionEvent,
+    ToolType,
 };
 use libmobile::android::{
     AndroidApp, DEFAULT_POLL_TIMEOUT, InputEvent, InputStatus, MobileApp, SurfaceTarget,
@@ -46,6 +47,9 @@ pub fn run_android<A: MorphApp>(app: AndroidApp) {
             #[cfg(feature = "mobile-media-request")]
             media: Vec::new(),
             gpu_deadline: None,
+            reported: None,
+            secondary_press: false,
+            cursor: crate::Cursor::Arrow,
         },
     );
 }
@@ -86,7 +90,61 @@ struct Adapter<A> {
     /// When the shell's release clock or restore retry next needs reading
     /// (plan 20261111_03, decision 8), for `poll_timeout`.
     gpu_deadline: Option<web_time::Instant>,
+    /// The size and density `on_resize` last reported (plan 20261206_01,
+    /// decision 1), so a report that changes neither is not repeated.
+    reported: Option<((u32, u32), f32)>,
+    /// A mouse's secondary button is down: its press was a right click,
+    /// and its moves and release are not touches.
+    secondary_press: bool,
+    /// The pointer shape last given to Android.
+    cursor: crate::Cursor,
 }
+
+/// A mouse wheel's notch, in points (as the desktop runner's line).
+const WHEEL_NOTCH: f32 = 40.0;
+
+/// The modifiers held, from an event's meta state: Meta is `command`.
+fn modifiers(meta: MetaState) -> crate::Modifiers {
+    crate::Modifiers {
+        shift: meta.shift_on(),
+        control: meta.ctrl_on(),
+        alt: meta.alt_on(),
+        command: meta.meta_on(),
+    }
+}
+
+/// The [`Key`] for an Android key event, if the app gets one for it. A key
+/// with no named [`Key`] is a `Character` when the device's key map gives
+/// it one with the modifiers held, Ctrl and Meta left out so that Ctrl+T is
+/// `t` with `control`, as on the desktop.
+fn key_from_android(app: &AndroidApp, event: &KeyEvent<'_>, meta: MetaState) -> Option<Key> {
+    let named = match event.key_code() {
+        Keycode::Back => Key::Back,
+        Keycode::Escape => Key::Escape,
+        Keycode::DpadUp => Key::Up,
+        Keycode::DpadDown => Key::Down,
+        Keycode::DpadLeft => Key::Left,
+        Keycode::DpadRight => Key::Right,
+        Keycode::Enter | Keycode::NumpadEnter => Key::Enter,
+        Keycode::Tab => Key::Tab,
+        Keycode::Del => Key::Backspace,
+        Keycode::ForwardDel => Key::Delete,
+        code => {
+            let map = app.device_key_character_map(event.device_id()).ok()?;
+            let plain = MetaState(meta.0 & !(CTRL_MASK | META_MASK));
+            return match map.get(code, plain).ok()? {
+                KeyMapChar::Unicode(c) if !c.is_control() => Some(Key::Character(c)),
+                _ => None,
+            };
+        }
+    };
+    Some(named)
+}
+
+/// `KeyEvent.META_CTRL_MASK` and `META_META_MASK`: either key, left or
+/// right.
+const CTRL_MASK: u32 = 0x7000;
+const META_MASK: u32 = 0x7_0000;
 
 /// What capture needs granted at runtime.
 const RECORD_AUDIO: &str = "android.permission.RECORD_AUDIO";
@@ -104,16 +162,40 @@ impl<A: MorphApp> Adapter<A> {
         match &mut self.shell {
             Some(shell) => {
                 if shell.has_surface() {
-                    return shell.resize(size);
-                }
-                match shell.instance().create_surface(target) {
-                    Ok(surface) => shell.attach(surface, size),
-                    Err(error) => log::error!("libmorph: {}", GpuError::CreateSurface(error)),
+                    shell.resize(size);
+                } else {
+                    match shell.instance().create_surface(target) {
+                        Ok(surface) => shell.attach(surface, size),
+                        Err(error) => log::error!("libmorph: {}", GpuError::CreateSurface(error)),
+                    }
                 }
             }
             None if !self.failed => self.boot(app, target),
-            None => {}
+            None => return,
         }
+        // The window may come back at another size (turned, or resized,
+        // while the app was away).
+        self.report_size(app, size);
+    }
+
+    /// The window's size in the context, and `on_resize` when it or the
+    /// density changed since the last report. A zero size is not passed
+    /// on.
+    fn report_size(&mut self, app: &AndroidApp, size: (u32, u32)) {
+        let Some(shell) = &mut self.shell else {
+            return;
+        };
+        (
+            shell.ctx.spec.geometry.width,
+            shell.ctx.spec.geometry.height,
+        ) = size;
+        let scale = scale_factor(app);
+        shell.ctx.scale_factor = scale;
+        if size.0 == 0 || size.1 == 0 || self.reported == Some((size, scale)) {
+            return;
+        }
+        self.reported = Some((size, scale));
+        shell.resized(crate::Resize::from_physical(size, scale));
     }
 
     /// First window: instance, surface, device, then the app.
@@ -225,25 +307,33 @@ impl<A: MorphApp> Adapter<A> {
         }
     }
 
+    /// Android resized the window: turning the device, split screen, a
+    /// pop-up window, DeX or a fold. The surface follows, and the app
+    /// hears the new size (plan 20261206_01, decision 1).
     fn resized(&mut self, app: &AndroidApp) {
-        if let (Some(shell), Some(target)) = (&mut self.shell, SurfaceTarget::current(app)) {
-            let size = target.size();
+        let Some(target) = SurfaceTarget::current(app) else {
+            return;
+        };
+        let size = target.size();
+        if let Some(shell) = &mut self.shell {
             shell.resize(size);
-            (
-                shell.ctx.spec.geometry.width,
-                shell.ctx.spec.geometry.height,
-            ) = size;
         }
+        self.report_size(app, size);
     }
 
-    /// Back and Escape reach the app on their first press; the app's answer
-    /// decides whether Android acts on the key (see [`KeyRouting`]). Other
-    /// keys produce no [`Key`] and stay unhandled.
-    fn key(&mut self, event: &KeyEvent<'_>) -> InputStatus {
-        let key = match event.key_code() {
-            Keycode::Back => Key::Back,
-            Keycode::Escape => Key::Escape,
-            _ => return InputStatus::Unhandled,
+    /// A key reaches the app on its first press: Back, Escape, and a
+    /// hardware keyboard's arrows, Return, Tab, Backspace, Delete and
+    /// character keys (plan 20261206_01, decision 2), with
+    /// `ctx.modifiers()` from the event. The app's answer decides whether
+    /// Android acts on the key (see [`KeyRouting`]). Other keys produce no
+    /// [`Key`] and stay unhandled.
+    fn key(&mut self, app: &AndroidApp, event: &KeyEvent<'_>) -> InputStatus {
+        let meta = event.meta_state();
+        if let Some(shell) = &mut self.shell {
+            shell.ctx.modifiers = modifiers(meta);
+        }
+        let Some(key) = key_from_android(app, event, meta) else {
+            return InputStatus::Unhandled;
         };
         let status = match event.action() {
             KeyAction::Down if event.repeat_count() == 0 => {
@@ -261,7 +351,55 @@ impl<A: MorphApp> Adapter<A> {
         }
     }
 
+    /// A mouse or touchpad's own events (plan 20261206_01, decision 3):
+    /// the wheel scrolls, hovering moves, and the secondary button is a
+    /// right click, not a touch. `true` when the event was one of them.
+    fn mouse(&mut self, app: &AndroidApp, motion: &MotionEvent<'_>) -> bool {
+        let Some(shell) = &mut self.shell else {
+            return false;
+        };
+        let Some(pointer) = motion.pointers().next() else {
+            return false;
+        };
+        let (x, y) = (pointer.x(), pointer.y());
+        let mouse = matches!(pointer.tool_type(), ToolType::Mouse);
+        match motion.action() {
+            MotionAction::Scroll => {
+                let notch = WHEEL_NOTCH * scale_factor(app);
+                let dx = -pointer.axis_value(Axis::Hscroll) * notch;
+                let dy = pointer.axis_value(Axis::Vscroll) * notch;
+                shell.scroll(dx, dy, TouchPhase::Moved);
+                true
+            }
+            MotionAction::HoverEnter | MotionAction::HoverMove => {
+                shell.hover(x, y);
+                true
+            }
+            MotionAction::HoverExit => true,
+            MotionAction::ButtonPress if motion.action_button() == Button::Secondary => {
+                self.secondary_press = true;
+                shell.secondary_click(x, y);
+                true
+            }
+            MotionAction::ButtonRelease => true,
+            // The press's own down, moves and up: already a right click.
+            MotionAction::Down if mouse && motion.button_state().secondary() => {
+                self.secondary_press = true;
+                true
+            }
+            MotionAction::Move if self.secondary_press => true,
+            MotionAction::Up | MotionAction::Cancel if self.secondary_press => {
+                self.secondary_press = false;
+                true
+            }
+            _ => false,
+        }
+    }
+
     fn touches(&mut self, motion: &MotionEvent<'_>) {
+        if let Some(shell) = &mut self.shell {
+            shell.ctx.modifiers = modifiers(motion.meta_state());
+        }
         let Some(shell) = &mut self.shell else {
             return;
         };
@@ -290,6 +428,18 @@ impl<A: MorphApp> Adapter<A> {
 
     /// The app asked to exit: finish the activity, once. The normal teardown
     /// follows (`WindowDestroyed` suspends the app, `Destroy` shuts down).
+    /// The app's pointer shape, given to Android when it changes.
+    fn apply_cursor(&mut self, app: &AndroidApp) {
+        let Some(shell) = &self.shell else {
+            return;
+        };
+        let cursor = shell.ctx.cursor();
+        if cursor != self.cursor {
+            self.cursor = cursor;
+            libmobile::android::pointer::set_pointer_icon(app, cursor.pointer_icon());
+        }
+    }
+
     fn check_exit(&mut self, app: &AndroidApp) {
         if !self.finishing && self.shell.as_ref().is_some_and(Shell::exit_requested) {
             self.finishing = true;
@@ -442,9 +592,13 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
                 Some(shell) => shell.disk_reading(crate::disk::from_mobile(space)),
                 None => log::debug!("libmorph: a disk reading before the app exists"),
             },
+            // A density change with no new size still reaches `on_resize`.
             MobileEvent::ConfigChanged => {
                 if let Some(shell) = &mut self.shell {
                     shell.ctx.scale_factor = scale_factor(app);
+                }
+                if let Some(target) = SurfaceTarget::current(app) {
+                    self.report_size(app, target.size());
                 }
             }
             // The loop returns after this event: the end of the run.
@@ -461,10 +615,16 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
     fn input(&mut self, app: &AndroidApp, event: &InputEvent<'_>) -> InputStatus {
         let status = match event {
             InputEvent::MotionEvent(motion) => {
-                self.touches(motion);
+                if let Some(shell) = &mut self.shell {
+                    shell.ctx.modifiers = modifiers(motion.meta_state());
+                }
+                if !self.mouse(app, motion) {
+                    self.touches(motion);
+                }
+                self.apply_cursor(app);
                 InputStatus::Handled
             }
-            InputEvent::KeyEvent(key) => self.key(key),
+            InputEvent::KeyEvent(key) => self.key(app, key),
             _ => InputStatus::Unhandled,
         };
         self.check_exit(app);

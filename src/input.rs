@@ -33,6 +33,20 @@ pub enum Key {
     Escape,
     /// The system Back action (Android Back, a browser-back key on desktop).
     Back,
+    /// The arrow keys (an Android keyboard's D-pad too).
+    Up,
+    Down,
+    Left,
+    Right,
+    /// Return, or Enter on the keypad. In a text field it is the field's
+    /// action instead.
+    Enter,
+    /// Tab; Shift+Tab is `Tab` with [`Modifiers::shift`](crate::Modifiers).
+    Tab,
+    /// The key that deletes backwards (⌫, Android's `DEL`).
+    Backspace,
+    /// The key that deletes forwards (⌦, Android's `FORWARD_DEL`).
+    Delete,
 }
 
 /// The pointer's shape over the window (desktop), set with
@@ -51,6 +65,22 @@ pub enum Cursor {
     ResizeHorizontal,
     /// Up and down, over an edge that resizes vertically.
     ResizeVertical,
+}
+
+#[cfg(target_os = "android")]
+impl Cursor {
+    /// libmobile's pointer icon for this shape (plan 20261206_01,
+    /// decision 3).
+    pub(crate) fn pointer_icon(self) -> libmobile::android::pointer::PointerIcon {
+        use libmobile::android::pointer::PointerIcon;
+        match self {
+            Self::Arrow => PointerIcon::Arrow,
+            Self::Hand => PointerIcon::Hand,
+            Self::Text => PointerIcon::Text,
+            Self::ResizeHorizontal => PointerIcon::ResizeHorizontal,
+            Self::ResizeVertical => PointerIcon::ResizeVertical,
+        }
+    }
 }
 
 #[cfg(not(target_os = "android"))]
@@ -382,45 +412,29 @@ fn place(
 }
 
 /// Android acts on a key such as Back when it comes *up*, so the status the
-/// app gave the press must also answer the repeats and the release.
+/// app gave the press must also answer the repeats and the release. Kept
+/// for every key the app is given, a hardware keyboard's included (plan
+/// 20261206_01, decision 2).
 #[cfg(any(test, target_os = "android"))]
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub(crate) struct KeyRouting {
-    back: KeyStatus,
-    escape: KeyStatus,
-}
-
-#[cfg(any(test, target_os = "android"))]
-impl Default for KeyRouting {
-    fn default() -> Self {
-        Self {
-            back: KeyStatus::Unhandled,
-            escape: KeyStatus::Unhandled,
-        }
-    }
+    answers: std::collections::HashMap<Key, KeyStatus>,
 }
 
 #[cfg(any(test, target_os = "android"))]
 impl KeyRouting {
-    fn slot(&mut self, key: Key) -> Option<&mut KeyStatus> {
-        match key {
-            Key::Back => Some(&mut self.back),
-            Key::Escape => Some(&mut self.escape),
-            Key::Character(_) => None,
-        }
-    }
-
     /// The app answered the first press of `key` with `status`.
     pub fn pressed(&mut self, key: Key, status: KeyStatus) -> KeyStatus {
-        if let Some(slot) = self.slot(key) {
-            *slot = status;
-        }
+        self.answers.insert(key, status);
         status
     }
 
     /// A repeat or the release of `key`: the press's answer.
     pub fn followup(&mut self, key: Key) -> KeyStatus {
-        self.slot(key).map_or(KeyStatus::Unhandled, |slot| *slot)
+        self.answers
+            .get(&key)
+            .copied()
+            .unwrap_or(KeyStatus::Unhandled)
     }
 }
 
@@ -452,11 +466,15 @@ mod routing_tests {
         routing.pressed(Key::Escape, KeyStatus::Handled);
         assert_eq!(routing.followup(Key::Back), KeyStatus::Unhandled);
         assert_eq!(routing.followup(Key::Escape), KeyStatus::Handled);
+        // A hardware keyboard's keys are answered the same way.
         assert_eq!(
             routing.pressed(Key::Character('a'), KeyStatus::Handled),
             KeyStatus::Handled
         );
-        assert_eq!(routing.followup(Key::Character('a')), KeyStatus::Unhandled);
+        assert_eq!(routing.followup(Key::Character('a')), KeyStatus::Handled);
+        assert_eq!(routing.followup(Key::Character('b')), KeyStatus::Unhandled);
+        routing.pressed(Key::Up, KeyStatus::Unhandled);
+        assert_eq!(routing.followup(Key::Up), KeyStatus::Unhandled);
     }
 }
 
@@ -474,6 +492,14 @@ pub(crate) fn key_from_winit(key: &winit::keyboard::Key) -> Option<Key> {
         }
         WinitKey::Named(NamedKey::Escape) => Some(Key::Escape),
         WinitKey::Named(NamedKey::BrowserBack | NamedKey::GoBack) => Some(Key::Back),
+        WinitKey::Named(NamedKey::ArrowUp) => Some(Key::Up),
+        WinitKey::Named(NamedKey::ArrowDown) => Some(Key::Down),
+        WinitKey::Named(NamedKey::ArrowLeft) => Some(Key::Left),
+        WinitKey::Named(NamedKey::ArrowRight) => Some(Key::Right),
+        WinitKey::Named(NamedKey::Enter) => Some(Key::Enter),
+        WinitKey::Named(NamedKey::Tab) => Some(Key::Tab),
+        WinitKey::Named(NamedKey::Backspace) => Some(Key::Backspace),
+        WinitKey::Named(NamedKey::Delete) => Some(Key::Delete),
         _ => None,
     }
 }
@@ -605,14 +631,23 @@ mod tests {
         assert_eq!(named(NamedKey::Escape), Some(Key::Escape));
         assert_eq!(named(NamedKey::BrowserBack), Some(Key::Back));
         assert_eq!(named(NamedKey::GoBack), Some(Key::Back));
+        // Plan 20261206_01, decision 2.
+        assert_eq!(named(NamedKey::ArrowUp), Some(Key::Up));
+        assert_eq!(named(NamedKey::ArrowDown), Some(Key::Down));
+        assert_eq!(named(NamedKey::ArrowLeft), Some(Key::Left));
+        assert_eq!(named(NamedKey::ArrowRight), Some(Key::Right));
+        assert_eq!(named(NamedKey::Enter), Some(Key::Enter));
+        assert_eq!(named(NamedKey::Tab), Some(Key::Tab));
+        assert_eq!(named(NamedKey::Backspace), Some(Key::Backspace));
+        assert_eq!(named(NamedKey::Delete), Some(Key::Delete));
     }
 
     #[test]
     fn other_winit_keys_are_not_delivered() {
         assert_eq!(key_from_winit(&WinitKey::Character("ab".into())), None);
         assert_eq!(key_from_winit(&WinitKey::Character("".into())), None);
-        assert_eq!(key_from_winit(&WinitKey::Named(NamedKey::Enter)), None);
-        assert_eq!(key_from_winit(&WinitKey::Named(NamedKey::Backspace)), None);
+        assert_eq!(key_from_winit(&WinitKey::Named(NamedKey::Home)), None);
+        assert_eq!(key_from_winit(&WinitKey::Named(NamedKey::F1)), None);
         assert_eq!(key_from_winit(&WinitKey::Dead(None)), None);
     }
 }

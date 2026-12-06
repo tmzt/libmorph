@@ -54,8 +54,14 @@ pub struct DesktopWindow {
     pub min: (u32, u32),
     pub resizable: bool,
     /// Kept in the app's data directory and restored at the next run, if
-    /// it still fits a display.
+    /// it still fits a display. Only the window the app starts with is
+    /// kept; for the others, see [`DesktopWindow::at`].
     pub remember_frame: bool,
+    /// Where to open it, in place of its size and the usual placement: a
+    /// frame read with [`MorphContext::window_frame`](crate::MorphContext::window_frame)
+    /// in an earlier run (plan 20261206_01, decision 4). Used only if it
+    /// still fits a display.
+    pub at: Option<SavedFrame>,
 }
 
 impl DesktopWindow {
@@ -68,8 +74,27 @@ impl DesktopWindow {
             min: (480, 600),
             resizable: true,
             remember_frame: true,
+            at: None,
         }
     }
+
+    /// This window, opened at `frame` (if it still fits a display).
+    #[must_use]
+    pub const fn at(mut self, frame: SavedFrame) -> Self {
+        self.at = Some(frame);
+        self
+    }
+}
+
+/// One of an app's desktop windows (plan 20261206_01, decision 4).
+/// [`WindowId::MAIN`] is the window it starts with; others come from
+/// [`MorphContext::open_window`](crate::MorphContext::open_window).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct WindowId(pub(crate) u32);
+
+impl WindowId {
+    /// The window the app starts with.
+    pub const MAIN: Self = Self(0);
 }
 
 /// A desktop window's size. Every size is clamped to the display's visible
@@ -142,14 +167,95 @@ pub(crate) fn overridden(app: Window, option: Option<Window>) -> Window {
     }
 }
 
+/// What the app asked of its windows, for the runner to carry out.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum WindowRequest {
+    Open(WindowId, DesktopWindow),
+    Close(WindowId),
+    Title(WindowId, String),
+}
+
+/// The context's record of the app's desktop windows.
+#[derive(Debug)]
+pub(crate) struct Windows {
+    /// The runner can open more than one (a desktop window on macOS).
+    pub(crate) enabled: bool,
+    pub(crate) open: Vec<WindowId>,
+    /// The window the current call is for.
+    pub(crate) current: WindowId,
+    pub(crate) focused: Option<WindowId>,
+    /// Each open window's frame, kept by the runner.
+    pub(crate) frames: Vec<(WindowId, SavedFrame)>,
+    pub(crate) requests: Vec<WindowRequest>,
+    next: u32,
+}
+
+impl Default for Windows {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            open: vec![WindowId::MAIN],
+            current: WindowId::MAIN,
+            focused: None,
+            frames: Vec::new(),
+            requests: Vec::new(),
+            next: 1,
+        }
+    }
+}
+
+impl Windows {
+    pub(crate) fn open(&mut self, desktop: DesktopWindow) -> Option<WindowId> {
+        if !self.enabled {
+            return None;
+        }
+        let id = WindowId(self.next);
+        self.next += 1;
+        self.open.push(id);
+        self.requests.push(WindowRequest::Open(id, desktop));
+        Some(id)
+    }
+
+    /// A close or a title, for a window that is open.
+    pub(crate) fn request(&mut self, request: WindowRequest) {
+        let id = match &request {
+            WindowRequest::Open(id, _) | WindowRequest::Close(id) | WindowRequest::Title(id, _) => {
+                *id
+            }
+        };
+        if self.open.contains(&id) {
+            self.requests.push(request);
+        }
+    }
+
+    /// The window is gone.
+    pub(crate) fn closed(&mut self, id: WindowId) {
+        self.open.retain(|open| *open != id);
+        self.frames.retain(|(window, _)| *window != id);
+        if self.focused == Some(id) {
+            self.focused = None;
+        }
+    }
+
+    pub(crate) fn set_frame(&mut self, id: WindowId, frame: SavedFrame) {
+        match self.frames.iter_mut().find(|(window, _)| *window == id) {
+            Some(entry) => entry.1 = frame,
+            None => self.frames.push((id, frame)),
+        }
+    }
+}
+
 /// The file in the app's data directory a desktop window's frame is kept
 /// in, when [`DesktopWindow::remember_frame`] is set.
 pub(crate) const FRAME_FILE: &str = "libmorph-window-frame";
 
 /// A desktop window's frame in logical points: its content's top-left
-/// corner on the desktop and its content's size.
+/// corner on the desktop and its content's size. Read with
+/// [`MorphContext::window_frame`](crate::MorphContext::window_frame), and
+/// given back with [`DesktopWindow::at`] to reopen a window where it was.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct SavedFrame {
+#[non_exhaustive]
+pub struct SavedFrame {
     pub x: f64,
     pub y: f64,
     pub width: f64,
@@ -157,6 +263,17 @@ pub(crate) struct SavedFrame {
 }
 
 impl SavedFrame {
+    /// A frame: the content's top-left corner and its size, in points.
+    #[must_use]
+    pub const fn new(x: f64, y: f64, width: f64, height: f64) -> Self {
+        Self {
+            x,
+            y,
+            width,
+            height,
+        }
+    }
+
     /// `x y width height`, as [`Self::to_line`] writes it.
     pub(crate) fn parse(text: &str) -> Option<Self> {
         let mut numbers = text.split_whitespace().map(str::parse::<f64>);

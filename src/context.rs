@@ -158,6 +158,10 @@ pub struct MorphContext {
     pub(crate) menus: crate::Menus,
     /// The modifier keys held, kept by the desktop runner.
     pub(crate) modifiers: crate::Modifiers,
+    /// Several desktop windows (plan 20261206_01, decision 4), kept by the
+    /// desktop runner.
+    #[cfg(feature = "desktop")]
+    pub(crate) windows: crate::window::Windows,
     pub(crate) text_input_value: String,
     pub(crate) text_input_options: crate::TextInputOptions,
     pub(crate) keyboard_inset: f32,
@@ -218,6 +222,8 @@ impl MorphContext {
             cursor: crate::Cursor::Arrow,
             menus: crate::Menus::default(),
             modifiers: crate::Modifiers::default(),
+            #[cfg(feature = "desktop")]
+            windows: crate::window::Windows::default(),
             text_input_value: String::new(),
             text_input_options: crate::TextInputOptions::default(),
             keyboard_inset: 0.0,
@@ -828,6 +834,71 @@ impl MorphContext {
     #[must_use]
     pub fn cursor(&self) -> crate::Cursor {
         self.cursor
+    }
+
+    /// Open another window (feature `desktop`, macOS): `desktop`'s size,
+    /// 24 points down and right of the focused window, or at
+    /// [`DesktopWindow::at`](crate::DesktopWindow::at); its title is the
+    /// app's name. It opens once the current call returns, and draws from
+    /// the next frame. `None` where an app has one window: the emulated
+    /// device, a scripted run, other hosts.
+    #[cfg(feature = "desktop")]
+    pub fn open_window(&mut self, desktop: crate::DesktopWindow) -> Option<crate::WindowId> {
+        self.windows.open(desktop)
+    }
+
+    /// Close a window, as if its user closed it, but without
+    /// [`on_window_closed`](crate::MorphApp::on_window_closed). Closing the
+    /// last one quits.
+    #[cfg(feature = "desktop")]
+    pub fn close_window(&mut self, id: crate::WindowId) {
+        self.windows
+            .request(crate::window::WindowRequest::Close(id));
+    }
+
+    /// Set a window's title.
+    #[cfg(feature = "desktop")]
+    pub fn set_window_title(&mut self, id: crate::WindowId, title: &str) {
+        self.windows
+            .request(crate::window::WindowRequest::Title(id, title.to_owned()));
+    }
+
+    /// The open windows, in the order they were opened.
+    #[cfg(feature = "desktop")]
+    #[must_use]
+    pub fn windows(&self) -> &[crate::WindowId] {
+        &self.windows.open
+    }
+
+    /// The window the current call is for: the one being drawn, resized
+    /// or given input. Calls for the app as a whole (`update`, and hooks
+    /// that are not about one window) see the focused window, or
+    /// [`WindowId::MAIN`](crate::WindowId::MAIN) when none is focused.
+    /// While it runs, [`surface_size`](Self::surface_size) and
+    /// [`scale_factor`](Self::scale_factor) are this window's.
+    #[cfg(feature = "desktop")]
+    #[must_use]
+    pub fn window(&self) -> crate::WindowId {
+        self.windows.current
+    }
+
+    /// The window with the keyboard focus, if one of the app's has it.
+    #[cfg(feature = "desktop")]
+    #[must_use]
+    pub fn focused_window(&self) -> Option<crate::WindowId> {
+        self.windows.focused
+    }
+
+    /// An open window's frame on the desktop, in points, for
+    /// [`DesktopWindow::at`](crate::DesktopWindow::at) in a later run.
+    #[cfg(feature = "desktop")]
+    #[must_use]
+    pub fn window_frame(&self, id: crate::WindowId) -> Option<crate::SavedFrame> {
+        self.windows
+            .frames
+            .iter()
+            .find(|(window, _)| *window == id)
+            .map(|(_, frame)| *frame)
     }
 
     /// Start editing `value`: on Android the soft keyboard opens; on the

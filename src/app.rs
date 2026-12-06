@@ -438,6 +438,15 @@ pub trait MorphApp: Sized + 'static {
         let _ = (ctx, item);
     }
 
+    /// The user closed one of the app's desktop windows (feature
+    /// `desktop`, plan 20261206_01, decision 4); it is gone when this
+    /// returns. Not called for the last window, whose closing quits, nor
+    /// for [`MorphContext::close_window`].
+    #[cfg(feature = "desktop")]
+    fn on_window_closed(&mut self, ctx: &mut MorphContext, id: crate::WindowId) {
+        let _ = (ctx, id);
+    }
+
     /// The window was resized, or moved to a display of another scale
     /// (desktop and web), after the surface was reconfigured and before
     /// the next [`update`](Self::update). While a desktop window is being
