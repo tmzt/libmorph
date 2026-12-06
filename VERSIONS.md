@@ -793,3 +793,12 @@ Not strictly additive, so a minor bump:
 - Added: `Modifiers` (`#[non_exhaustive]`: `shift`, `control`, `alt`,
   `command`) and `MorphContext::modifiers()`.
 - Added: the script verb `resize <width> <height>`.
+
+## libmorph-build 0.5.8 — 2026-12-06 (tag `libmorph-build-v0.5.8`)
+
+libmobile 0.5.6 to 0.5.8 (compatible), with libmorph 0.13.0. A patch bump.
+
+- Changed: `gradle` (re-exported from libmobile) comes from libmobile
+  0.5.8. An app's APK now carries libmobile's pointer icon plugin, and
+  its hidden text field takes focus only while text input is active, so
+  a hardware keyboard's keys reach the app.
