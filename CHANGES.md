@@ -2511,3 +2511,31 @@ as amended at 12:20 EST). Small departures and notes:
   `desktop` example's script, `examples/scripts/desktop.morph`, gave the
   same three sizes (`out/desktop/20261206_01_resize_script/` in the main
   checkout).
+
+## 2026-12-06 16:06 EST — Large screens and windows, steps 1 to 4; departures
+
+Plan: `docs/design/20261206_01_LARGE_SCREENS_AND_WINDOWS_PLAN.md`.
+
+Steps 1 to 4 are built. Steps 1 to 3 were checked on a Galaxy Tab S9+
+(`out/large-screens/LOG.md`). Step 4 still waits for its check on the
+Mac mini. Small departures, each needed to make the plan work:
+
+- **Step 1:** Android also calls `on_resize` once its first window is
+  made, so an app learns its size the same way on every start.
+- **Step 2:** the script key names gain `up`, `down`, `left`, `right`,
+  `enter`, `tab`, `backspace` and `delete`, so scripts can press the new
+  keys. `KeyRouting` now keeps an answer for every key, not a fixed list,
+  since `Key` grew.
+- **Step 2:** libmobile 0.5.8 makes its hidden text field focusable only
+  while text input is active. Before, Android moved focus to it at the
+  first hardware key, and letters went into it instead of reaching the
+  app. libmorph and libmorph-build move to 0.5.8 together;
+  libmorph-build takes a release of its own with libmorph 0.13.0.
+- **Step 3:** the `desktop` example scrolls its list by dragging, since a
+  tablet without a mouse has no wheel. It also builds for Android, as the
+  new package `examples/android/desktop`.
+- **Step 4:** `DesktopWindow` gains a public field `at`, which a struct
+  literal must now name. The 0.13.0 entry marks it **Breaking**.
+- **Step 4:** another window's frame does not run `update`; only the
+  frames of the focused window (else the main one) do, so `update` runs
+  once a frame however many windows are open.
