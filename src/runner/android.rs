@@ -622,7 +622,15 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
                     self.touches(motion);
                 }
                 self.apply_cursor(app);
-                InputStatus::Handled
+                // Android sets the pointer's shape from the views' icons
+                // only for hover events that reach the views, after the
+                // native queue: a hover answered here would keep the arrow.
+                match motion.action() {
+                    MotionAction::HoverEnter
+                    | MotionAction::HoverMove
+                    | MotionAction::HoverExit => InputStatus::Unhandled,
+                    _ => InputStatus::Handled,
+                }
             }
             InputEvent::KeyEvent(key) => self.key(app, key),
             _ => InputStatus::Unhandled,
