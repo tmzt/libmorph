@@ -151,3 +151,9 @@ window, and libmorph opens only one.
 5. **The release.** libmorph 0.13.0 with its `VERSIONS.md` entry and tag
    `v0.13.0`, after checking the tag is unused. **Done when:** it is
    tagged and pushed.
+
+## Amendment — 2026-12-06 15:35 EST: approved by the owner
+
+The owner approved this plan on 2026-12-06 ("approve and build"). It
+stays `Draft` until its first implementing commit, which sets
+`In implementation` and makes it immutable. Nothing else in it changes.
