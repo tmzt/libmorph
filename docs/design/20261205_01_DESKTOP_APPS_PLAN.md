@@ -168,3 +168,66 @@ ordinary window instead, with a basic menu on macOS.
 The owner approved this plan on 2026-12-06 ("yes and build it"). It
 stays `Draft` until its first implementing commit, which sets
 `In implementation` and makes it immutable. Nothing else in it changes.
+
+## Amendment — 2026-12-06 12:20 EST: standard Mac menus through `ctx.menus()`, and the window chosen at launch
+
+The owner, 2026-12-06: "limit the Mac menus to quit, about, and maybe
+settings for now, we'll allow adding to it later"; on a script verb with
+fixed menu ids, "I wouldn't do that"; "settings shouldn't be a global
+bool, we should be getting away from those"; "we should be accessing the
+menus via a single context entry (such as ctx.menus()) we can use
+something like enable_preferences() enable_window_list() etc. what I
+don't want right now is a full custom menu when we should be following
+standard Mac practices"; and "should it be enable_settings then if Apple
+is moving to that naming (we can keep the old name on the appropriate
+versions)".
+
+This replaces decision 2's `const WINDOW` (the `Window`, `DesktopWindow`
+and `WindowSize` types stay as written), decision 6 whole, decision 7's
+`menu <id>` verb, decision 8's mention of the constant and of
+`MenuItem`, step 1's **Done when:**, step 4, and step 5's **Done when:**.
+Wherever the earlier text says `WINDOW` or the constant, read the
+`Launch` value of item 5.
+
+1. **Always there, on macOS:** the standard app menu, titled with the
+   app's name: About (the standard About panel), Hide ⌘H, Hide Others
+   ⌥⌘H, Show All, Quit ⌘Q, all handled by AppKit.
+2. **Turned on by the app, at any time** (for example in `init`),
+   through one entry on the context, `ctx.menus()`, each with a matching
+   `disable_*`:
+   - `enable_settings()`: Settings… ⌘, in the app menu, titled
+     "Settings…" from macOS 13 and "Preferences…" before;
+   - `enable_window_list()`: the standard Window menu (Minimize ⌘M,
+     Zoom, Bring All to Front and the window list);
+   - `enable_edit_menu()`: the standard Edit menu (Undo, Redo, Cut,
+     Copy, Paste, Select All), sent to the app as key events with ⌘ held.
+
+   On other platforms and in the emulated window, `ctx.menus()` exists
+   and its calls do nothing.
+3. **Items that need the app** reach a provided method,
+   `MorphApp::on_menu(ctx, item: StandardItem)`, which does nothing by
+   default. `StandardItem` is `#[non_exhaustive]` and has one variant
+   for now, `Settings`, so a later standard item is additive.
+4. **No menus of the app's own:** no `menus()` on `MorphApp`, no
+   `Menu`, `MenuItem` or `KeyEquivalent`. A later plan may add them and
+   decides then how scripts reach them.
+5. **The window is chosen at launch, not by a constant:**
+   `libmorph::run_with::<A>(Launch { window })` takes decision 2's
+   `Window`; `libmorph::run::<A>()` is `run_with` with
+   `Window::Emulated`, so existing apps do not change.
+   `--morph-window` overrides it for one run as before. It is an
+   argument because the window exists before `init` makes the app.
+   `Launch` is `#[non_exhaustive]` with a `Launch::new(window)`
+   constructor.
+6. **Scripts:** decision 7 keeps only `resize W H`; there is no `menu`
+   verb. Step 5's **Done when:** a script resizes the example's window,
+   and its screenshots show each size.
+7. **Step 1's Done when:** the `touch` example started with `run_with`
+   and `Window::Desktop` at `WindowSize::Standard` opens a 1280 × 800
+   resizable window titled "touch" with no overlay, and with `run` it
+   opens the emulated phone exactly as before.
+8. **Step 4 (the macOS menu), Done when,** checked by hand on the Mac
+   mini: the app menu's items work; Settings… appears only after
+   `enable_settings()` and reaches `on_menu` with `Settings`, with the
+   mouse and with ⌘,; the Window and Edit menus appear only when
+   enabled, and Copy and Paste reach a text field.
