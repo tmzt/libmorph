@@ -83,6 +83,10 @@ web = [
 # `ctx.key_store()`): libmobile's Keystore stores on Android, libdevice's
 # login Keychain on macOS.
 secure-store = ["libdevice/secure-store"]
+# libkeychain's key-vault traits over the same stores (`libmorph::key_vault`,
+# `ctx.key_vault::<K>()`, `ctx.blob_store()`): X25519 keys of the app's kind
+# as a `KeyVault`, and the secure store as a `BlobStore`.
+key-vault = ["secure-store", "dep:libkeychain"]
 # Scripted headless runs with PNG screenshots (desktop only; enables
 # nothing on Android and the web). Also libdevice's test-only memory vault,
 # which scripted runs use for `ctx.key_store()`.
@@ -90,6 +94,8 @@ script = ["dep:png", "dep:crc32fast", "libdevice/test-vault"]
 
 [dependencies]
 libdevice = { git = "https://github.com/tmzt/libdevice", tag = "v0.1.5" }
+# `key-vault`: the same tag libdevice and libmobile pin, so one copy is built.
+libkeychain = { git = "https://github.com/flankrapp/libkeychain", tag = "v0.1.1", optional = true }
 log = "0.4"
 web-time = "1"
 wgpu = "30.0.1"

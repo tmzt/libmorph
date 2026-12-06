@@ -24,6 +24,8 @@ pub mod disk;
 mod gpu;
 mod input;
 pub mod intent;
+#[cfg(feature = "key-vault")]
+pub mod key_vault;
 mod link;
 mod log_once;
 pub mod media;

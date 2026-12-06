@@ -418,6 +418,32 @@ impl MorphContext {
         self.key_store.as_ref()
     }
 
+    /// The app's key store as libkeychain's
+    /// [`KeyVault`](crate::key_vault::KeyVault) (feature `key-vault`): X25519
+    /// keys of kind `K`, generated with no flags, in the same vault as
+    /// [`key_store`](Self::key_store), so a key made through either reads
+    /// through the other. `None` where there is no key store. For flags, use
+    /// `EngineVault::with_flags` over a clone of [`key_store`](Self::key_store).
+    #[cfg(feature = "key-vault")]
+    #[must_use]
+    pub fn key_vault<K: crate::key_vault::NoiseKind>(
+        &self,
+    ) -> Option<crate::key_vault::EngineVault<K, crate::Vault>> {
+        self.key_store
+            .clone()
+            .map(crate::key_vault::EngineVault::new)
+    }
+
+    /// The app's secure store as libkeychain's
+    /// [`BlobStore`](crate::key_vault::BlobStore) (feature `key-vault`): a
+    /// clone of [`secure_store`](Self::secure_store), the same blobs. `None`
+    /// where there is no secure store.
+    #[cfg(feature = "key-vault")]
+    #[must_use]
+    pub fn blob_store(&self) -> Option<SecureStore> {
+        self.secure_store.clone()
+    }
+
     /// Ask the user for `permissions` (full names such as
     /// `"android.permission.CAMERA"`, each declared in the app's manifest).
     /// The answer arrives in [`MorphApp::on_permissions`](crate::MorphApp::on_permissions);

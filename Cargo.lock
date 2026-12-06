@@ -1169,6 +1169,7 @@ dependencies = [
  "crc32fast",
  "env_logger",
  "libdevice",
+ "libkeychain",
  "libmobile",
  "log",
  "naga",
