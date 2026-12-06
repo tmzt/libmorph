@@ -2275,3 +2275,31 @@ feature gives apps libkeychain's `KeyVault` and `BlobStore` over
 libmorph's key store and secure store. Then a macOS `.app` bundle from
 libmorph-build (`macos_app`, `libmorph-bundle`) and `scripts/macos.sh`
 to build, sign ad hoc and open it. Work is on the branch `keychain`.
+
+## 2026-12-05 20:21 EST — Desktop keychain, step 1: libkeychain's vaults; departures
+
+Plan: `docs/design/20261205_02_DESKTOP_KEYCHAIN_PLAN.md`, step 1 as
+amended at 18:40 EST. Small departures and notes:
+
+- libmobile's pin in libmorph and libmorph-build moves to 0.5.6
+  (`a8d8af9`) in one commit, with libdevice 0.1.5, under the Rule 3.1
+  exception recorded on 2026-11-19 21:38 EST (`links = "libmobile"`).
+  Cargo.lock was regenerated from outside the checkout, so the main
+  checkout's `.cargo/config.toml` patches were not used; cargo's resolver
+  also moved three `windows-sys` references from 0.61.2 to 0.52.0,
+  Windows-only and both already in the lock.
+- `ctx.blob_store()` returns libmorph's own `SecureStore`, which
+  implements libkeychain's `BlobStore`, rather than a libkeychain type:
+  libkeychain has no blob store over another store, and the clone is the
+  same blobs as `ctx.secure_store()`. Its trait methods map
+  `SecureStoreError` to `VaultError` (`InvalidName`, `DeviceLocked`,
+  `Corrupt`, `Platform` one for one, others as `Platform` with their text).
+- `ctx.key_vault::<K>()` returns `Option<EngineVault<K, Vault>>`, an
+  owned vault over a clone of `ctx.key_store()`'s `Vault`, generating
+  with no flags; an app wanting flags uses `EngineVault::with_flags`.
+- The test of the amendment's item 3 is `tests/key_vault.rs`, a scripted
+  run over libdevice's memory vault and store (features `script` and
+  `key-vault`). The clean-clone check: `cargo generate-lockfile` in a copy
+  of the tree with an empty `CARGO_HOME`, `GIT_CONFIG_GLOBAL=/dev/null`,
+  `GIT_CONFIG_NOSYSTEM=1`, `GIT_TERMINAL_PROMPT=0` and no SSH agent or
+  GitHub token resolves libdevice, libmobile and libkeychain from GitHub.
