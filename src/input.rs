@@ -490,6 +490,8 @@ pub(crate) fn key_from_winit(key: &winit::keyboard::Key) -> Option<Key> {
                 _ => None,
             }
         }
+        // winit names the space bar rather than giving its character.
+        WinitKey::Named(NamedKey::Space) => Some(Key::Character(' ')),
         WinitKey::Named(NamedKey::Escape) => Some(Key::Escape),
         WinitKey::Named(NamedKey::BrowserBack | NamedKey::GoBack) => Some(Key::Back),
         WinitKey::Named(NamedKey::ArrowUp) => Some(Key::Up),
@@ -640,6 +642,7 @@ mod tests {
         assert_eq!(named(NamedKey::Tab), Some(Key::Tab));
         assert_eq!(named(NamedKey::Backspace), Some(Key::Backspace));
         assert_eq!(named(NamedKey::Delete), Some(Key::Delete));
+        assert_eq!(named(NamedKey::Space), Some(Key::Character(' ')));
     }
 
     #[test]
