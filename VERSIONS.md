@@ -848,3 +848,10 @@ patch bump:
   `<KEY_NAMESPACE>` and `<KEY_NAMESPACE>.keys`, on Android the key store's
   vault. Characters outside `[A-Za-z0-9._-]` become `_`. Items stored
   under the default are not moved: setting it starts the stores empty.
+
+## libmorph 0.13.2 — 2026-12-06 (tag `v0.13.2`)
+
+A fix, released as a patch:
+
+- Fixed: on the desktop, the space bar reaches `MorphApp::on_key` as
+  `Key::Character(' ')`. Before, it was dropped outside a text field.
