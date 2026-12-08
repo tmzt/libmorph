@@ -2563,3 +2563,7 @@ and 17:42 EST amendments).
   keeps `counter` and `device` under
   `dev.highbay.libmorph.example.securestore` and `….keys`, with no
   "libmorph" in any service or account.
+
+## 2026-12-07 23:29 EST — Pausing capture (plan 20261207_01_CAPTURE_PAUSE_PLAN)
+
+New planned work: `Audio::pause_capture`, `resume_capture` and `capture_paused`, and `AudioState::Released`, on libmobile 0.5.9's `CaptureStream::release`; asked for by the owner, so an app can release the microphone while its voice is off.
