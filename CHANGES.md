@@ -2567,3 +2567,17 @@ and 17:42 EST amendments).
 ## 2026-12-07 23:29 EST — Pausing capture (plan 20261207_01_CAPTURE_PAUSE_PLAN)
 
 New planned work: `Audio::pause_capture`, `resume_capture` and `capture_paused`, and `AudioState::Released`, on libmobile 0.5.9's `CaptureStream::release`; asked for by the owner, so an app can release the microphone while its voice is off.
+
+## 2026-12-07 23:57 EST — Capture pause, step 2: departures (plan 20261207_01_CAPTURE_PAUSE_PLAN)
+
+- **libmobile 0.5.11, not 0.5.9.** The plan names libmobile 0.5.9. That
+  number was already taken by libmobile's QR reader on libtextcode 0.1.0,
+  on a branch merged later. The capture release came out as 0.5.10, and
+  0.5.11 carries both, so libmorph pins 0.5.11 (`7ba2b9a`) in both
+  `libmobile` lines.
+- **The space bar in the example.** Step 2 names a two-finger tap. A
+  desktop with a mouse can't make one, so the example also takes the
+  space bar to pause or resume capture, for the Mac check.
+- **A one-finger tap cycles the mode as it ends,** no longer as it
+  starts. Otherwise the first finger of a two-finger tap would also change
+  the mode.
