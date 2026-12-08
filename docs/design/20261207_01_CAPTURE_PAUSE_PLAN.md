@@ -1,7 +1,7 @@
 ---
 title: Pausing capture, the microphone released while an app doesn't want it
 date: 2026-12-07
-status: Draft
+status: In implementation
 covers:
   - "`Audio::pause_capture()` and `Audio::resume_capture()`: the capture stream closed, releasing the microphone, and opened again, keeping its format, mode and sinks"
   - "`Audio::capture_paused()`, and `AudioState::Released` from `capture_state` while paused"
@@ -130,3 +130,23 @@ libmobile's step", answering "Approve the capture release and capture
 pause plans?"). Nothing in the body changes. The status stays `Draft`
 until the commit that implements its first step sets
 `In implementation`.
+
+## Amendment — 2026-12-07 23:57 EST: implementation started
+
+Step 1 is done: libmobile's capture release plan step, released as
+libmobile 0.5.10 and then 0.5.11 (see below), pushed with its tags at
+2026-12-07 23:49 EST. Step 2's code is in the commit that adds this
+amendment. From here the document is immutable; it changes only on the
+owner's explicit instruction.
+
+libmorph pins libmobile 0.5.11 (`7ba2b9a`), where the body says 0.5.9.
+0.5.9 was already taken by libmobile's QR reader on libtextcode, so the
+capture release came out as 0.5.10. 0.5.11 carries both, and is the
+version this plan uses. CHANGES.md records it with the other departures.
+
+Step 2 on the S23 is recorded in
+`out/audiocapture/20261207_01_capture_pause/` and logged in
+`out/audiocapture.md`. Each pause ended Android's recording. A trip
+through Recents while paused left capture closed. Each resume opened a
+new recording session with the same mode. The Mac check and the version
+(0.13.3) come next.

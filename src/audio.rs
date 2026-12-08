@@ -74,6 +74,9 @@ pub enum AudioState {
     /// Every attempt failed. Nothing more is tried until
     /// [`Audio::restart`] or the next resume of the app.
     Failed,
+    /// Capture only: closed by [`Audio::pause_capture`], releasing the
+    /// microphone; opened again by [`Audio::resume_capture`].
+    Released,
 }
 
 /// A change in a stream's health, passed to
@@ -302,6 +305,18 @@ mod stub {
             false
         }
 
+        /// Nothing: there is no capture to pause.
+        pub fn pause_capture(&self) {}
+
+        /// Nothing: there is no capture to resume.
+        pub fn resume_capture(&self) {}
+
+        /// Always false: there is no capture.
+        #[must_use]
+        pub fn capture_paused(&self) -> bool {
+            false
+        }
+
         pub(crate) fn poll(&self, _now: web_time::Instant) {}
 
         pub(crate) fn take_events(&self) -> Vec<AudioEvent> {
@@ -488,6 +503,10 @@ mod output {
         capture_recovery: RefCell<Option<Recovery>>,
         /// Between `pause` and `resume`, when `restart` does nothing.
         paused: Cell<bool>,
+        /// Between [`pause_capture`](Self::pause_capture) and
+        /// [`resume_capture`](Self::resume_capture): the capture stream is
+        /// closed, and the app's own pause and resume leave it so.
+        capture_released: Cell<bool>,
     }
 
     impl fmt::Debug for Audio {
@@ -549,6 +568,7 @@ mod output {
                 capture_mode: setup.capture_mode,
                 next: Cell::new(1),
                 paused: Cell::new(false),
+                capture_released: Cell::new(false),
             }
         }
 
@@ -592,6 +612,7 @@ mod output {
                 output_recovery: RefCell::default(),
                 capture_recovery: RefCell::default(),
                 paused: Cell::new(false),
+                capture_released: Cell::new(false),
             }
         }
 
@@ -691,6 +712,11 @@ mod output {
         /// capture.
         #[must_use]
         pub fn capture_mode(&self) -> Option<CaptureMode> {
+            // Released, the mode a resume opens with.
+            #[cfg(target_os = "android")]
+            if self.capture_released.get() {
+                return self.input.as_ref().map(|input| input.stream.asked());
+            }
             #[cfg(target_os = "android")]
             return self.input.as_ref().map(|input| input.stream.mode());
             #[cfg(not(target_os = "android"))]
@@ -701,11 +727,18 @@ mod output {
         /// format, keeping its sinks, and return the mode granted (a mode
         /// that fails to open falls back to [`CaptureMode::Default`]).
         /// Elsewhere, and without capture, nothing changes and this returns
-        /// [`capture_mode`](Self::capture_mode).
+        /// [`capture_mode`](Self::capture_mode). While capture is paused
+        /// ([`pause_capture`](Self::pause_capture)), the mode is kept and
+        /// nothing opens: [`resume_capture`](Self::resume_capture) opens
+        /// with it.
         pub fn set_capture_mode(&self, mode: CaptureMode) -> Option<CaptureMode> {
             #[cfg(target_os = "android")]
             if let Some(input) = &self.input {
-                input.stream.set_mode(mode);
+                if self.capture_released.get() {
+                    input.stream.ask(mode);
+                } else {
+                    input.stream.set_mode(mode);
+                }
             }
             #[cfg(not(target_os = "android"))]
             let _ = mode;
@@ -807,7 +840,84 @@ mod output {
         /// (and on Android until `RECORD_AUDIO` is granted).
         #[must_use]
         pub fn capture_state(&self) -> AudioState {
+            if self.capture_released.get() {
+                return AudioState::Released;
+            }
             state(&self.capture_recovery)
+        }
+
+        /// Close the capture stream, so the microphone is released (on
+        /// Android, the app is no longer counted as recording and the
+        /// indicator goes out). The format, the mode last asked for and the
+        /// sinks are kept; sinks added meanwhile get blocks once capture
+        /// resumes. No loss is reported and nothing is reopened while it is
+        /// paused, and the app's own pause and resume leave it closed.
+        /// Nothing happens without capture, or when already paused.
+        pub fn pause_capture(&self) {
+            let Some(input) = &self.input else {
+                return;
+            };
+            if self.capture_released.replace(true) {
+                return;
+            }
+            if let Some(recovery) = self.capture_recovery.borrow_mut().as_mut() {
+                recovery.paused();
+            }
+            #[cfg(target_os = "android")]
+            input.stream.release();
+            #[cfg(not(target_os = "android"))]
+            drop(input.stream.borrow_mut().take());
+            log::info!("libmorph: audio capture paused, the microphone released");
+        }
+
+        /// Open the capture stream again after
+        /// [`pause_capture`](Self::pause_capture), with the mode last asked
+        /// for, at the same format and with the same sinks; started unless
+        /// the app is paused, whose resume starts it. A failure is a loss:
+        /// logged, reopened as any loss is, and reported in `on_audio`.
+        /// Nothing happens when capture is not paused.
+        pub fn resume_capture(&self) {
+            if self.input.is_none() || !self.capture_released.replace(false) {
+                return;
+            }
+            let now = Instant::now();
+            let result = self.reopen_capture().and_then(|_| {
+                if self.paused.get() {
+                    self.input.as_ref().map_or(Ok(()), Input::pause)
+                } else {
+                    // libmobile reopens a released stream stopped; cpal's
+                    // reopen has played it already.
+                    #[cfg(target_os = "android")]
+                    return self.input.as_ref().map_or(Ok(()), Input::play);
+                    #[cfg(not(target_os = "android"))]
+                    Ok(())
+                }
+            });
+            log::info!(
+                "libmorph: audio capture resumed{}",
+                result
+                    .as_ref()
+                    .err()
+                    .map_or(String::new(), |e| format!(": {e}"))
+            );
+            if self.paused.get() {
+                // The app's resume starts it and resumes its recovery.
+                return;
+            }
+            let blocks = self.blocks(AudioStream::Capture).unwrap_or(0);
+            let act = match self.capture_recovery.borrow_mut().as_mut() {
+                Some(recovery) => recovery.resumed(now, blocks, result),
+                None => Act::Nothing,
+            };
+            if act == Act::Reopen {
+                self.reopen(AudioStream::Capture, now);
+            }
+        }
+
+        /// Whether [`pause_capture`](Self::pause_capture) is in force.
+        #[must_use]
+        pub fn capture_paused(&self) -> bool {
+            self.capture_released.get()
         }
 
         /// After [`AudioState::Failed`], try again with a fresh set of
@@ -815,7 +925,8 @@ mod output {
         /// started; false if the stream is not `Failed` (nothing to do), was
         /// never opened, or the app is paused (its resume tries again).
         pub fn restart(&self, stream: AudioStream) -> bool {
-            if self.paused.get() {
+            if self.paused.get() || (stream == AudioStream::Capture && self.capture_released.get())
+            {
                 return false;
             }
             let now = Instant::now();
@@ -835,6 +946,9 @@ mod output {
         /// stall check, and attempts that are due.
         pub(crate) fn poll(&self, now: Instant) {
             for stream in [AudioStream::Output, AudioStream::Capture] {
+                if stream == AudioStream::Capture && self.capture_released.get() {
+                    continue;
+                }
                 let lost = match stream {
                     AudioStream::Output => self.output.as_ref().map(|output| &output.lost),
                     AudioStream::Capture => self.input.as_ref().map(|input| &input.lost),
@@ -971,6 +1085,7 @@ mod output {
                 log::warn!("libmorph: audio pause failed: {error}");
             }
             if let Some(input) = &self.input
+                && !self.capture_released.get()
                 && let Err(error) = input.pause()
             {
                 log::warn!("libmorph: audio capture pause failed: {error}");
@@ -988,6 +1103,10 @@ mod output {
             self.paused.set(false);
             let now = Instant::now();
             for stream in [AudioStream::Output, AudioStream::Capture] {
+                // A released capture stays closed (`pause_capture`).
+                if stream == AudioStream::Capture && self.capture_released.get() {
+                    continue;
+                }
                 let result = match stream {
                     AudioStream::Output => self.output.as_ref().map(Output::play),
                     AudioStream::Capture => self.input.as_ref().map(Input::play),
@@ -1222,6 +1341,57 @@ mod tests {
         audio.poll(web_time::Instant::now());
         assert!(audio.take_events().is_empty());
     }
+    /// Pausing capture with none open changes nothing (plan
+    /// 20261207_01_CAPTURE_PAUSE_PLAN, decision 1).
+    #[test]
+    fn pausing_capture_without_it_changes_nothing() {
+        use crate::AudioState;
+        let audio = Audio::open(AudioSetup {
+            output: false,
+            capture: false,
+            ..AudioSetup::default()
+        });
+        audio.pause_capture();
+        assert!(!audio.capture_paused());
+        assert_eq!(audio.capture_state(), AudioState::Closed);
+        audio.resume_capture();
+        assert!(!audio.capture_paused());
+        assert_eq!(audio.capture_state(), AudioState::Closed);
+        assert!(audio.take_events().is_empty());
+    }
+
+    /// With the host's microphone, pausing releases it and resuming opens
+    /// it again; the app's own pause and resume and the polls leave a
+    /// paused capture closed (decisions 1 to 5 and 7). Skipped without an
+    /// input device.
+    #[test]
+    fn a_paused_capture_stays_released_until_resumed() {
+        use crate::{AudioState, AudioStream};
+        let audio = Audio::open(AudioSetup {
+            output: false,
+            capture: true,
+            ..AudioSetup::default()
+        });
+        if audio.capture_format().is_none() {
+            eprintln!("skipped: no input device");
+            return;
+        }
+        let format = audio.capture_format();
+        audio.pause_capture();
+        audio.pause_capture();
+        assert!(audio.capture_paused());
+        assert_eq!(audio.capture_state(), AudioState::Released);
+        audio.pause();
+        audio.resume();
+        audio.poll(web_time::Instant::now());
+        assert!(!audio.restart(AudioStream::Capture));
+        assert_eq!(audio.capture_state(), AudioState::Released, "kept closed");
+        assert!(audio.take_events().is_empty(), "no loss reported");
+        audio.resume_capture();
+        assert!(!audio.capture_paused());
+        assert_eq!(audio.capture_state(), AudioState::Running);
+        assert_eq!(audio.capture_format(), format, "the same format");
+    }
 }
 
 /// The Android capture stream: libmobile's `CaptureStream` (AAudio, with
@@ -1324,6 +1494,22 @@ mod aaudio {
 
         pub fn pause(&self) -> Result<(), String> {
             self.stream.stop().map_err(|e| e.to_string())
+        }
+
+        /// Close the stream, keeping the callback: libmobile's `release`.
+        /// [`reopen`](Self::reopen) opens it again, stopped.
+        pub fn release(&self) {
+            self.stream.release();
+        }
+
+        /// Keep `mode` for the next reopen without opening anything.
+        pub fn ask(&self, mode: CaptureMode) {
+            self.asked.set(mode);
+        }
+
+        /// The mode last asked for.
+        pub fn asked(&self) -> CaptureMode {
+            self.asked.get()
         }
 
         pub fn play(&self) -> Result<(), String> {

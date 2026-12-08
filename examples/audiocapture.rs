@@ -10,6 +10,11 @@
 //! the answer is logged with whether asking again would still show a dialog
 //! (`ctx.should_show_rationale`).
 //!
+//! A two-finger tap, or the space bar, pauses capture
+//! (`Audio::pause_capture`), releasing the microphone, and resumes it
+//! (`Audio::resume_capture`); each is logged as `capture: paused` or
+//! `capture: resumed`, and the state line shows `Released` while paused.
+//!
 //! Once capture is ready, a tap cycles Android's capture mode (`Audio::set_capture_mode`) through
 //! every `CaptureMode`, and a band across the top shows the mode granted by
 //! colour. The desktop has only `Default`. The first argument is the chunk
@@ -39,8 +44,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use std::{fs, io, mem, thread};
 
 use libmorph::{
-    AudioEvent, AudioSetup, CaptureFormat, CaptureMode, Captured, Frame, MorphApp, MorphContext,
-    Permissions, RenderStatus, Touch, TouchPhase, wgpu,
+    AudioEvent, AudioSetup, CaptureFormat, CaptureMode, Captured, Frame, Key, KeyStatus, MorphApp,
+    MorphContext, Permissions, RenderStatus, Touch, TouchPhase, wgpu,
 };
 
 /// What capture needs on Android, declared in `examples/android/`'s manifest.
@@ -108,6 +113,10 @@ pub struct AudioCapture {
     view: Option<Spectrogram>,
     /// Time since the streams' states were last logged.
     since_states: Duration,
+    /// The fingers down now, and whether a second came down in this
+    /// gesture (a two-finger tap, which pauses or resumes capture).
+    fingers: Vec<u64>,
+    two_fingers: bool,
 }
 
 impl MorphApp for AudioCapture {
@@ -131,6 +140,8 @@ impl MorphApp for AudioCapture {
             columns: None,
             view: Spectrogram::new(ctx),
             since_states: Duration::ZERO,
+            fingers: Vec::new(),
+            two_fingers: false,
         }
     }
 
@@ -145,6 +156,15 @@ impl MorphApp for AudioCapture {
                 ctx.audio().output_state()
             );
         }
+    }
+
+    /// The space bar pauses or resumes capture, as a two-finger tap does.
+    fn on_key(&mut self, ctx: &mut MorphContext, key: Key) -> KeyStatus {
+        if key == Key::Character(' ') {
+            toggle_capture(ctx);
+            return KeyStatus::Handled;
+        }
+        KeyStatus::Unhandled
     }
 
     /// A stream was interrupted, restored or given up on.
@@ -209,10 +229,31 @@ impl MorphApp for AudioCapture {
     }
 
     /// Before capture is ready, a tap asks for the microphone again; after,
-    /// it moves to the next capture mode.
+    /// it moves to the next capture mode as it ends. A second finger pauses
+    /// or resumes capture.
     fn on_touch(&mut self, ctx: &mut MorphContext, touch: Touch) {
-        if touch.phase != TouchPhase::Started {
-            return;
+        match touch.phase {
+            TouchPhase::Started => {
+                if self.fingers.is_empty() {
+                    self.two_fingers = false;
+                }
+                self.fingers.push(touch.id);
+                if self.fingers.len() == 2 && !self.two_fingers {
+                    self.two_fingers = true;
+                    toggle_capture(ctx);
+                }
+                return;
+            }
+            TouchPhase::Ended | TouchPhase::Cancelled => {
+                self.fingers.retain(|&id| id != touch.id);
+                if !self.fingers.is_empty()
+                    || self.two_fingers
+                    || touch.phase == TouchPhase::Cancelled
+                {
+                    return;
+                }
+            }
+            _ => return,
         }
         if self.columns.is_none() {
             match ctx.request_permissions(&[RECORD_AUDIO]) {
@@ -226,6 +267,18 @@ impl MorphApp for AudioCapture {
         let granted = ctx.audio().set_capture_mode(next).unwrap_or_default();
         log::info!("mode: asked {next:?}, got {granted:?}");
         self.mode.store(mode_index(granted), Ordering::Relaxed);
+    }
+}
+
+/// Pauses capture, releasing the microphone, or resumes it.
+fn toggle_capture(ctx: &MorphContext) {
+    let audio = ctx.audio();
+    if audio.capture_paused() {
+        audio.resume_capture();
+        log::info!("capture: resumed, {:?}", audio.capture_state());
+    } else {
+        audio.pause_capture();
+        log::info!("capture: paused, {:?}", audio.capture_state());
     }
 }
 
