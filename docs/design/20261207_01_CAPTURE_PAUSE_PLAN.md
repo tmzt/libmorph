@@ -122,3 +122,11 @@ libmorph 0.13.2 to **0.13.3**:
    - On a Mac with a microphone (the MacBook; the Mac mini has none),
      paused, the menu bar's microphone dot goes out, and resumed, it
      comes back.
+
+## Amendment — 2026-12-07 23:32 EST: approved
+
+The owner approved this plan on 2026-12-07 ("yes, approve both and start
+libmobile's step", answering "Approve the capture release and capture
+pause plans?"). Nothing in the body changes. The status stays `Draft`
+until the commit that implements its first step sets
+`In implementation`.
