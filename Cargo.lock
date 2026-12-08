@@ -1160,7 +1160,7 @@ dependencies = [
 
 [[package]]
 name = "libmorph"
-version = "0.13.2"
+version = "0.13.3"
 dependencies = [
  "block2 0.5.1",
  "cpal",

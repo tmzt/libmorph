@@ -855,3 +855,19 @@ A fix, released as a patch:
 
 - Fixed: on the desktop, the space bar reaches `MorphApp::on_key` as
   `Key::Character(' ')`. Before, it was dropped outside a text field.
+
+## libmorph 0.13.3 — 2026-12-08 (tag `v0.13.3`)
+
+Capture released while an app doesn't want it (plan
+`docs/design/20261207_01_CAPTURE_PAUSE_PLAN.md`, step 2). Additive, so a
+patch bump:
+
+- Added: `Audio::pause_capture()` closes the capture stream, releasing the
+  microphone (on Android, Android stops listing the app as recording), and
+  `Audio::resume_capture()` opens it again with the same format, mode and
+  sinks. `Audio::capture_paused()` says which. Without capture, all three
+  do nothing.
+- Added: `AudioState::Released`, which `capture_state` returns while
+  capture is paused. The app's own suspend and resume, and stream
+  recovery, leave a paused capture closed.
+- libmobile moves from 0.5.8 to 0.5.11, a semver-compatible patch.
