@@ -1,7 +1,7 @@
 ---
 title: Pausing capture, the microphone released while an app doesn't want it
 date: 2026-12-07
-status: In implementation
+status: Implemented
 covers:
   - "`Audio::pause_capture()` and `Audio::resume_capture()`: the capture stream closed, releasing the microphone, and opened again, keeping its format, mode and sinks"
   - "`Audio::capture_paused()`, and `AudioState::Released` from `capture_state` while paused"
@@ -150,3 +150,19 @@ Step 2 on the S23 is recorded in
 through Recents while paused left capture closed. Each resume opened a
 new recording session with the same mode. The Mac check and the version
 (0.13.3) come next.
+
+## Amendment — 2026-12-08 01:09 EST: implemented
+
+Every step is done, and the status is now `Implemented`.
+
+- Step 1: libmobile's capture release, released as libmobile 0.5.11
+  (`7ba2b9a`, tag `v0.5.11`); see the amendment of 2026-12-07 23:57 EST.
+- Step 2: `71b3114` (pause and resume, the pin, the example and the
+  tests) and `db538a0` (libmorph 0.13.3, its `VERSIONS.md` entry, tag
+  `v0.13.3`). The S23 part of its **Done when:** is recorded in
+  `out/audiocapture/20261207_01_capture_pause/`.
+
+The Mac part of step 2's **Done when:** (the menu bar's microphone dot on
+the MacBook) was not run. The owner accepted the step without it on
+2026-12-08 ("no, it's been confirmed sufficiently", answering whether to
+run the example on the MacBook for that check).
