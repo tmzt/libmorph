@@ -871,3 +871,11 @@ patch bump:
   capture is paused. The app's own suspend and resume, and stream
   recovery, leave a paused capture closed.
 - libmobile moves from 0.5.8 to 0.5.11, a semver-compatible patch.
+
+## libmorph-build 0.5.9 — 2026-12-08 (tag `libmorph-build-v0.5.9`)
+
+libmobile 0.5.8 to 0.5.11 (compatible), with libmorph 0.13.3, so an app
+can build with both. A patch bump.
+
+- Changed: `gradle` (re-exported from libmobile) comes from libmobile
+  0.5.11. Its public API is unchanged.

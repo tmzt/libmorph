@@ -1189,7 +1189,7 @@ dependencies = [
 
 [[package]]
 name = "libmorph-build"
-version = "0.5.8"
+version = "0.5.9"
 dependencies = [
  "image",
  "libmobile",
