@@ -1,7 +1,7 @@
 ---
 title: Memory samples, logged on a timer and returned on request
 date: 2026-12-12
-status: In implementation
+status: Implemented
 covers:
   - "`MemorySample` (`#[non_exhaustive]`): the process's memory from `/proc/self/smaps_rollup`, wgpu's allocator report and the frames drawn since the last sample"
   - "`MorphContext::memory_sample(why) -> MemorySample`: one sample, logged and returned"
@@ -159,3 +159,23 @@ does for the allocator report.
 The owner approved the plan on 2026-12-12 ("approve, implement it and
 release 0.13.5"). Implementation has started, and this document is now
 immutable. It changes only on the owner's explicit instruction.
+
+## Amendment — 2026-12-12 16:35 EST: implemented
+
+Every step is done and its **Done when:** holds:
+1. **The sample:** 0086f4d. Tests parse a recorded S23 smaps_rollup
+   (`src/memory_s23_rollup.txt`), refuse a text with no `Pss:`, and
+   format the log line for each mix of parts; on macOS `process` is
+   `None`.
+2. **The context and the timer:** 0086f4d. The timer test sees samples at
+   60 s and 120 s, none while suspended, one at suspend and resume with an
+   interval and none without, and the frame count reset by a sample in
+   between; a scripted run of the touch example logged `memory at start`,
+   `away` (30 frames) and `end` (10 frames).
+3. **On the S23:** Felt's run of 2026-12-12, 16:24 to 16:34, logged in
+   Felt's `out/poker/log.md` (20261212_22_phone_memory_samples). Its
+   comparison was made with pss plus swap pss against TOTAL PSS less GL
+   and EGL mtrack, as CHANGES.md's two entries for step 3 record
+   (634efd6, c7646c3); within 0.4% at every pairing but one taken while
+   memory moved (5.3%).
+4. **Release:** 6eb0288, tag `v0.13.5`.
