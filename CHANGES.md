@@ -2611,3 +2611,13 @@ On the S23 Felt's smaps_rollup gave Pss 83,392 kB while `dumpsys meminfo`
 gave TOTAL PSS 338,007 kB with GL mtrack 207,492 kB and EGL mtrack 49,680
 kB, leaving 80,835 kB. The check is made against TOTAL PSS less those two
 lines, within 5%; the rest of step 3 stands.
+
+## 2026-12-12 16:35 EST — memory samples: step 3 compares pss with swap
+
+Plan docs/design/20261212_01_MEMORY_SAMPLES_PLAN.md, step 3, after the
+entry "step 3's comparison corrected". `dumpsys meminfo`'s TOTAL PSS
+counts swapped-out memory as well; on the S23, after a pause Android had
+swapped about 24 MB of Felt out, and a sample's pss alone was 25% below
+TOTAL PSS less GL and EGL mtrack, while pss plus swap pss was within 0.3%.
+The check is made with a sample's pss plus swap pss. Run logged in Felt's
+out/poker/log.md (20261212_22_phone_memory_samples): step 3 holds.
