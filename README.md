@@ -317,6 +317,16 @@ suspension for a releasing app. `MEMORY_HINTS` sets wgpu's memory hints for
 every device request, and libmorph logs the allocator's report at each
 suspend, release and restore (the `gpu-report` script verb does the same).
 
+`ctx.memory_sample(why)` takes a memory sample, logs it as `libmorph: memory
+at <why>: …` and returns it as a `MemorySample`: the process's PSS (anon,
+file, swap) and RSS from `/proc/self/smaps_rollup` on Android and Linux,
+wgpu's allocated and reserved bytes where the backend keeps a report, and
+the frames since the last sample. Memory the driver allocates itself
+(Android's GL and EGL "mtrack" in `dumpsys meminfo`) is in neither.
+`ctx.set_memory_samples(Some(every))` logs one every `every` while the app
+runs and one at each resume and suspend; it is off by default. The
+`memory-sample <why>` script verb takes one.
+
 `ctx.gpu()`, `ctx.device()`, `ctx.queue()`, `ctx.adapter_info()` and
 `ctx.pipeline_cache()` return `None` only while the device is released, which
 only a `Release` app can reach; `ctx.limits()` always answers. `init`,
@@ -525,4 +535,4 @@ dual licensed as above, without any additional terms or conditions.
 | [libhardline's vault traits on libmorph's key store, and macOS app bundles through libmorph-build and a script](docs/design/20261205_02_DESKTOP_KEYCHAIN_PLAN.md) | 2026-12-05 | In implementation | Gives apps libkeychain's `KeyVault` and `BlobStore` over libmorph's key store behind a `key-vault` feature (one shared copy of the key-store code, libhardline staying private), and bundles and ad-hoc signs a macOS app with `macos_app` and `scripts/macos.sh`; the data-protection Keychain waits for a signing identity; approved by the owner and being implemented. |
 | [Large Android screens, keyboards and mice, and several desktop windows](docs/design/20261206_01_LARGE_SCREENS_AND_WINDOWS_PLAN.md) | 2026-12-06 | Implemented | `on_resize`, hardware keys and a mouse on Android, arrow/Return/Tab keys everywhere, and several windows for one app on macOS (`ctx.open_window`, `ctx.window()`), with no windows or instances beyond one on Android; all steps done, released as 0.13.0. |
 | [Pausing capture, the microphone released while an app doesn't want it](docs/design/20261207_01_CAPTURE_PAUSE_PLAN.md) | 2026-12-07 | Implemented | `Audio::pause_capture` and `resume_capture` close the capture stream and open it again keeping its format, mode and sinks (libmobile 0.5.9's `release` on Android, a dropped cpal stream on the desktop), with `capture_paused` and `AudioState::Released`, untouched by the app's own suspend, resume and recovery; additive (0.13.3). Asked for by the owner, for an app's voice being turned off; Implemented in 0.13.3: checked on the S23, where a pause ends Android's recording and survives Recents; the Mac check was waived by the owner. |
-| [Memory samples, logged on a timer and returned on request](docs/design/20261212_01_MEMORY_SAMPLES_PLAN.md) | 2026-12-12 | Draft | `MorphContext::memory_sample(why)` logs and returns the process's memory (smaps_rollup) and wgpu's allocator report, and `set_memory_samples(every)` logs them on a timer and at resume and suspend, with no callback; asked for by the owner after Felt slowed the S23, drafted for review. |
+| [Memory samples, logged on a timer and returned on request](docs/design/20261212_01_MEMORY_SAMPLES_PLAN.md) | 2026-12-12 | In implementation | `MorphContext::memory_sample(why)` logs and returns the process's memory (smaps_rollup) and wgpu's allocator report, and `set_memory_samples(every)` logs them on a timer and at resume and suspend, with no callback; asked for by the owner after Felt slowed the S23; approved and being implemented. |

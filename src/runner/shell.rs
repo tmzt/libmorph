@@ -413,6 +413,9 @@ impl<A: MorphApp> Shell<A> {
             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
             self.disk_resume();
             self.app.on_resume(&mut self.ctx);
+            if self.ctx.memory_sampler.resume() {
+                self.ctx.memory_sample("resume");
+            }
         }
     }
 
@@ -607,6 +610,7 @@ impl<A: MorphApp> Shell<A> {
             self.camera_events();
             self.app.on_suspend(&mut self.ctx);
             self.gpu_report("suspend");
+            self.suspend_sample();
         }
         self.ctx.save_pipeline_cache();
     }
@@ -641,6 +645,19 @@ impl<A: MorphApp> Shell<A> {
         log::info!("{}", crate::gpu::report_line(at, self.ctx.device()));
     }
 
+    /// One memory sample, logged (the `memory-sample` script verb).
+    #[cfg(script_runner)]
+    pub fn memory_sample(&mut self, why: &str) {
+        self.ctx.memory_sample(why);
+    }
+
+    /// The `suspend` memory sample, when samples are on.
+    fn suspend_sample(&mut self) {
+        if self.ctx.memory_sampler.suspend() {
+            self.ctx.memory_sample("suspend");
+        }
+    }
+
     /// Whether the app called [`MorphContext::exit`].
     pub fn exit_requested(&self) -> bool {
         self.ctx.exit_requested
@@ -652,6 +669,7 @@ impl<A: MorphApp> Shell<A> {
         if self.lifecycle.suspend() {
             self.app.on_suspend(&mut self.ctx);
             self.gpu_report("suspend");
+            self.suspend_sample();
             self.ctx.save_pipeline_cache();
         }
         self.ctx.target = None;
@@ -954,6 +972,10 @@ impl<A: MorphApp> Shell<A> {
     /// subsystem pumps, then `update`. Taking the frame cannot silence a
     /// subsystem libmorph still drives.
     fn pump_and_update(&mut self) {
+        let now = self.now();
+        if self.ctx.memory_sampler.tick(now) {
+            self.ctx.memory_sample("timer");
+        }
         self.audio_events();
         self.camera_events();
         self.media_events();

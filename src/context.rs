@@ -190,6 +190,8 @@ pub struct MorphContext {
     pub(crate) scripted_all_files_access: crate::shared_storage::AllFilesAccess,
     /// The disk watch, its last grade and the scripted volume.
     pub(crate) disk: crate::disk::DiskState,
+    /// Memory samples' timer and frame count (plan 20261212_01).
+    pub(crate) memory_sampler: crate::memory::Sampler,
 }
 
 impl MorphContext {
@@ -232,6 +234,7 @@ impl MorphContext {
             target: None,
             owns_frame: false,
             frame_held: false,
+            memory_sampler: crate::memory::Sampler::default(),
             frame_presented: false,
             surface_lost: false,
             memory_pressure: None,
@@ -380,6 +383,40 @@ impl MorphContext {
     #[must_use]
     pub fn memory_pressure(&self) -> Option<crate::MemoryPressure> {
         self.memory_pressure
+    }
+
+    /// Takes one memory sample now, logs it (`libmorph: memory at <why>:
+    /// …`) and returns it: the process's memory where the platform has
+    /// `/proc/self/smaps_rollup` (Android, Linux), wgpu's allocator report
+    /// where the backend keeps one, and the frames since the last sample.
+    /// It reads a small file on this thread, a few milliseconds on a
+    /// phone, so it is for occasional samples, not every frame.
+    pub fn memory_sample(&mut self, why: &str) -> crate::MemorySample {
+        let gpu = crate::memory::GpuMemory::from_device(self.device());
+        let sample = crate::MemorySample {
+            why: why.to_owned(),
+            process: crate::memory::ProcessMemory::read(),
+            gpu,
+            frames: self.memory_sampler.take_frames(),
+        };
+        log::info!("{}", sample.log_line());
+        sample
+    }
+
+    /// Samples memory every `every` while the app runs, and once at each
+    /// resume and suspend, logging each as
+    /// [`memory_sample`](Self::memory_sample) does but returning nothing;
+    /// `None`, the default, turns this off. The timer does not run while
+    /// the app is suspended, and the first timed sample comes one interval
+    /// after the next frame.
+    pub fn set_memory_samples(&mut self, every: Option<std::time::Duration>) {
+        self.memory_sampler.set(every);
+    }
+
+    /// The interval set with [`set_memory_samples`](Self::set_memory_samples).
+    #[must_use]
+    pub fn memory_samples(&self) -> Option<std::time::Duration> {
+        self.memory_sampler.every
     }
 
     /// The real device's vendor, make and model (Android's

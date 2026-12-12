@@ -197,6 +197,7 @@ fn play<A: MorphApp>(
                 ..crate::Intent::default()
             }),
             Action::GpuReport => shell.gpu_report("gpu-report"),
+            Action::MemorySample(why) => shell.memory_sample(&why),
             Action::LowMemory => shell.low_memory(),
             Action::TrimMemory(level) => shell.trim_memory(level),
             Action::CameraQr(text) => {

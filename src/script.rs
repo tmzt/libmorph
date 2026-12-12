@@ -224,6 +224,10 @@ pub enum Command {
     /// does at each suspend (what it has allocated and reserved, or that
     /// the backend keeps none). Accepted while suspended.
     GpuReport,
+    /// `memory-sample <why>`: take one memory sample and log it, as
+    /// [`MorphContext::memory_sample`](crate::MorphContext::memory_sample)
+    /// does. Accepted while suspended.
+    MemorySample(String),
     /// `open <url>`: the app is opened with a link
     /// ([`MorphApp::on_open_url`](crate::MorphApp::on_open_url)). The URL has
     /// no whitespace, and the line has no comment. Delivered at once, also
@@ -500,6 +504,7 @@ pub(crate) enum Action {
     LowMemory,
     TrimMemory(TrimLevel),
     GpuReport,
+    MemorySample(String),
     CameraQr(String),
     CameraFrame(PathBuf),
     CameraDeny {
@@ -674,6 +679,7 @@ impl Planner {
             Command::LowMemory => self.push(line, Action::LowMemory),
             Command::TrimMemory(level) => self.push(line, Action::TrimMemory(*level)),
             Command::GpuReport => self.push(line, Action::GpuReport),
+            Command::MemorySample(why) => self.push(line, Action::MemorySample(why.clone())),
             Command::Open(url) => {
                 if url.is_empty() || url.contains(char::is_whitespace) {
                     return Err("`open` takes one URL, without whitespace".into());
@@ -847,6 +853,7 @@ const BUILTIN_VERBS: &[&str] = &[
     "low-memory",
     "trim-memory",
     "gpu-report",
+    "memory-sample",
     "open",
     "intent",
     "camera-qr",
@@ -1023,6 +1030,10 @@ fn parse_command(words: &[&str]) -> Result<Command, String> {
         "gpu-report" => {
             arity(&[0], "gpu-report")?;
             Command::GpuReport
+        }
+        "memory-sample" => {
+            arity(&[1], "memory-sample <why>")?;
+            Command::MemorySample(args[0].to_owned())
         }
         "open" => {
             arity(&[1], "open <url>")?;
@@ -1342,6 +1353,21 @@ mod tests {
         let (line, message) = rejected("gpu-report now");
         assert_eq!(line, 1);
         assert!(message.contains("usage: gpu-report"), "{message}");
+    }
+
+    #[test]
+    fn memory_sample_takes_a_reason() {
+        assert_eq!(
+            actions("memory-sample start\nsuspend\nmemory-sample away"),
+            [
+                Action::MemorySample("start".into()),
+                Action::Suspend,
+                Action::MemorySample("away".into()),
+            ]
+        );
+        let (line, message) = rejected("memory-sample");
+        assert_eq!(line, 1);
+        assert!(message.contains("usage: memory-sample <why>"), "{message}");
     }
 
     #[test]

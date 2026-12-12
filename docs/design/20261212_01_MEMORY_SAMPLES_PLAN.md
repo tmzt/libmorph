@@ -1,7 +1,7 @@
 ---
 title: Memory samples, logged on a timer and returned on request
 date: 2026-12-12
-status: Draft
+status: In implementation
 covers:
   - "`MemorySample` (`#[non_exhaustive]`): the process's memory from `/proc/self/smaps_rollup`, wgpu's allocator report and the frames drawn since the last sample"
   - "`MorphContext::memory_sample(why) -> MemorySample`: one sample, logged and returned"
@@ -153,3 +153,9 @@ does for the allocator report.
 4. **Release.** libmorph 0.13.5: additive (new items, a new verb), so a
    patch bump under Rule 5.4, with its VERSIONS.md entry and tag.
    **Done when:** the tag `v0.13.5` is on the release commit.
+
+## Amendment — 2026-12-12 16:18 EST: approved; implementation started
+
+The owner approved the plan on 2026-12-12 ("approve, implement it and
+release 0.13.5"). Implementation has started, and this document is now
+immutable. It changes only on the owner's explicit instruction.

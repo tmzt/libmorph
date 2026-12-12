@@ -102,9 +102,295 @@ pub(crate) fn from_mobile(level: libmobile::TrimLevel) -> Option<TrimLevel> {
     })
 }
 
+/// One memory sample (plan `20261212_01_MEMORY_SAMPLES_PLAN.md`): the
+/// process's memory, wgpu's allocator report and the frames since the
+/// last sample. Taken with
+/// [`MorphContext::memory_sample`](crate::MorphContext::memory_sample),
+/// or on the timer set with
+/// [`MorphContext::set_memory_samples`](crate::MorphContext::set_memory_samples).
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct MemorySample {
+    /// What the sample was taken for: the app's `why`, or `timer`,
+    /// `resume`, `suspend`.
+    pub why: String,
+    /// From `/proc/self/smaps_rollup`; `None` where there is none (macOS,
+    /// Windows, the web) or it could not be read.
+    pub process: Option<ProcessMemory>,
+    /// From wgpu's allocator report; `None` with no device, or on a
+    /// backend that keeps none (Metal, GL). Memory the driver allocates
+    /// itself (Android's GL and EGL "mtrack", the swapchain's images) is
+    /// not in it.
+    pub gpu: Option<GpuMemory>,
+    /// Frames the runner asked for since the previous sample of any kind.
+    pub frames: u64,
+}
+
+/// The process's memory, in kB, from `/proc/self/smaps_rollup`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct ProcessMemory {
+    pub rss_kb: u64,
+    pub pss_kb: u64,
+    pub pss_anon_kb: u64,
+    pub pss_file_kb: u64,
+    pub swap_pss_kb: u64,
+}
+
+/// What wgpu's allocator has allocated and reserved, in bytes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct GpuMemory {
+    pub allocated_bytes: u64,
+    pub reserved_bytes: u64,
+}
+
+impl ProcessMemory {
+    /// Parses smaps_rollup's text: `Rss:`, `Pss:`, `Pss_Anon:`,
+    /// `Pss_File:` and `SwapPss:`, in kB. A missing line reads as 0; a
+    /// text with no `Pss:` line is `None`.
+    pub(crate) fn parse(text: &str) -> Option<Self> {
+        let mut m = ProcessMemory::default();
+        let mut pss = false;
+        for line in text.lines() {
+            let Some((key, rest)) = line.split_once(':') else {
+                continue;
+            };
+            let Some(kb) = rest.split_whitespace().next().and_then(|v| v.parse().ok()) else {
+                continue;
+            };
+            match key {
+                "Rss" => m.rss_kb = kb,
+                "Pss" => {
+                    m.pss_kb = kb;
+                    pss = true;
+                }
+                "Pss_Anon" => m.pss_anon_kb = kb,
+                "Pss_File" => m.pss_file_kb = kb,
+                "SwapPss" => m.swap_pss_kb = kb,
+                _ => {}
+            }
+        }
+        pss.then_some(m)
+    }
+
+    /// This process's memory, where the platform has smaps_rollup.
+    pub(crate) fn read() -> Option<Self> {
+        if cfg!(any(target_os = "linux", target_os = "android")) {
+            Self::parse(&std::fs::read_to_string("/proc/self/smaps_rollup").ok()?)
+        } else {
+            None
+        }
+    }
+}
+
+impl GpuMemory {
+    pub(crate) fn from_device(device: Option<&wgpu::Device>) -> Option<Self> {
+        device?.generate_allocator_report().map(|r| GpuMemory {
+            allocated_bytes: r.total_allocated_bytes,
+            reserved_bytes: r.total_reserved_bytes,
+        })
+    }
+}
+
+impl MemorySample {
+    /// The sample's log line (plan section 3).
+    pub(crate) fn log_line(&self) -> String {
+        let process = match &self.process {
+            Some(p) => format!(
+                "pss {} kB (anon {}, file {}, swap {}), rss {} kB",
+                p.pss_kb, p.pss_anon_kb, p.pss_file_kb, p.swap_pss_kb, p.rss_kb
+            ),
+            None => "process n/a".to_owned(),
+        };
+        let gpu = match &self.gpu {
+            Some(g) => format!(
+                "gpu {} bytes allocated, {} reserved",
+                g.allocated_bytes, g.reserved_bytes
+            ),
+            None => "gpu n/a".to_owned(),
+        };
+        format!(
+            "libmorph: memory at {}: {process}; {gpu}; {} frames",
+            self.why, self.frames
+        )
+    }
+}
+
+/// The timer and frame count behind memory samples, kept by the context
+/// and driven by the runner: `tick` once per iteration before `update`,
+/// `suspend` and `resume` with the app's own.
+#[derive(Debug, Default)]
+pub(crate) struct Sampler {
+    pub(crate) every: Option<std::time::Duration>,
+    next: Option<web_time::Instant>,
+    frames: u64,
+    suspended: bool,
+}
+
+impl Sampler {
+    /// A new interval; the first timed sample comes one interval after
+    /// the next tick.
+    pub(crate) fn set(&mut self, every: Option<std::time::Duration>) {
+        self.every = every;
+        self.next = None;
+    }
+
+    /// One iteration at `now`: counts the frame, and whether a timed
+    /// sample is due.
+    pub(crate) fn tick(&mut self, now: web_time::Instant) -> bool {
+        self.frames += 1;
+        let Some(every) = self.every else {
+            return false;
+        };
+        if self.suspended {
+            return false;
+        }
+        match self.next {
+            Some(at) if now < at => false,
+            Some(_) => {
+                self.next = Some(now + every);
+                true
+            }
+            None => {
+                self.next = Some(now + every);
+                false
+            }
+        }
+    }
+
+    /// The app is suspended: whether to take a `suspend` sample. The timer
+    /// stops until the resume.
+    pub(crate) fn suspend(&mut self) -> bool {
+        self.suspended = true;
+        self.next = None;
+        self.every.is_some()
+    }
+
+    /// The app is resumed: whether to take a `resume` sample. The timer
+    /// starts again one interval later.
+    pub(crate) fn resume(&mut self) -> bool {
+        self.suspended = false;
+        self.next = None;
+        self.every.is_some()
+    }
+
+    /// The frames since the last sample, and the count starts again.
+    pub(crate) fn take_frames(&mut self) -> u64 {
+        std::mem::take(&mut self.frames)
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use super::{GpuMemory, MemorySample, ProcessMemory, Sampler};
     use super::{MemoryPressure, TrimLevel};
+    use std::time::Duration;
+
+    /// Felt's process on a Galaxy S23, 2026-12-12.
+    const S23_ROLLUP: &str = include_str!("memory_s23_rollup.txt");
+
+    #[test]
+    fn an_s23_rollup_parses() {
+        let m = ProcessMemory::parse(S23_ROLLUP).unwrap();
+        assert_eq!(
+            m,
+            ProcessMemory {
+                rss_kb: 185_864,
+                pss_kb: 83_391,
+                pss_anon_kb: 38_271,
+                pss_file_kb: 30_548,
+                swap_pss_kb: 61,
+            }
+        );
+        assert_eq!(ProcessMemory::parse("Rss: 10 kB\nSwap: 0 kB\n"), None);
+        let only_pss = ProcessMemory::parse("Pss:  7 kB\n").unwrap();
+        assert_eq!((only_pss.pss_kb, only_pss.rss_kb), (7, 0));
+    }
+
+    #[test]
+    fn each_mix_of_parts_has_its_log_line() {
+        let process = Some(ProcessMemory {
+            rss_kb: 5,
+            pss_kb: 4,
+            pss_anon_kb: 3,
+            pss_file_kb: 2,
+            swap_pss_kb: 1,
+        });
+        let gpu = Some(GpuMemory {
+            allocated_bytes: 10,
+            reserved_bytes: 20,
+        });
+        let line = |process, gpu| {
+            MemorySample {
+                why: "hex".into(),
+                process,
+                gpu,
+                frames: 9,
+            }
+            .log_line()
+        };
+        assert_eq!(
+            line(process, gpu),
+            "libmorph: memory at hex: pss 4 kB (anon 3, file 2, swap 1), rss 5 kB; gpu 10 bytes allocated, 20 reserved; 9 frames"
+        );
+        assert_eq!(
+            line(None, gpu),
+            "libmorph: memory at hex: process n/a; gpu 10 bytes allocated, 20 reserved; 9 frames"
+        );
+        assert_eq!(
+            line(process, None),
+            "libmorph: memory at hex: pss 4 kB (anon 3, file 2, swap 1), rss 5 kB; gpu n/a; 9 frames"
+        );
+        assert_eq!(
+            line(None, None),
+            "libmorph: memory at hex: process n/a; gpu n/a; 9 frames"
+        );
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    #[test]
+    fn no_process_memory_without_smaps_rollup() {
+        assert_eq!(ProcessMemory::read(), None);
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn this_process_has_memory() {
+        assert!(ProcessMemory::read().unwrap().pss_kb > 0);
+    }
+
+    /// Timed samples at 60 s and 120 s, none while suspended, one at each
+    /// suspend and resume with an interval and none without, and the frame
+    /// count reset by any sample.
+    #[test]
+    fn the_timer_samples_each_interval_and_not_while_suspended() {
+        let t0 = web_time::Instant::now();
+        let s = |secs: u64| t0 + Duration::from_secs(secs);
+        let mut off = Sampler::default();
+        assert!(!off.tick(s(0)) && !off.tick(s(600)));
+        assert!(!off.suspend() && !off.resume(), "off: no lifecycle samples");
+
+        let mut m = Sampler::default();
+        m.set(Some(Duration::from_secs(60)));
+        assert!(!m.tick(s(0)), "the first tick starts the timer");
+        assert!(!m.tick(s(59)));
+        assert!(m.tick(s(60)));
+        assert_eq!(m.take_frames(), 3);
+        assert!(!m.tick(s(61)));
+        // An on-demand sample between two timed ones resets the count.
+        assert_eq!(m.take_frames(), 1);
+        assert!(!m.tick(s(119)));
+        assert!(m.tick(s(120)));
+        assert_eq!(m.take_frames(), 2);
+
+        assert!(m.suspend(), "a suspend sample");
+        assert!(!m.tick(s(200)) && !m.tick(s(400)), "none while suspended");
+        assert!(m.resume(), "a resume sample");
+        assert!(!m.tick(s(500)), "the timer starts again");
+        assert!(!m.tick(s(559)));
+        assert!(m.tick(s(560)));
+    }
 
     #[test]
     fn each_level_has_flankrs_grade() {
