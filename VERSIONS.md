@@ -879,3 +879,8 @@ can build with both. A patch bump.
 
 - Changed: `gradle` (re-exported from libmobile) comes from libmobile
   0.5.11. Its public API is unchanged.
+
+## libmorph 0.13.4 — 2026-12-12 (tag `v0.13.4`)
+
+libmobile 0.5.11 to 0.5.12 (compatible), with libmorph-build 0.5.10, so
+an app can build with both. No public API changes. A patch bump.
