@@ -2600,3 +2600,14 @@ owner's request after Felt slowed the S23. `MorphContext::memory_sample`
 and `set_memory_samples` will log the process's memory and wgpu's
 allocator report, on a timer and on request; no code until the owner
 approves the plan.
+
+## 2026-12-12 16:18 EST — memory samples: step 3's comparison corrected
+
+Plan docs/design/20261212_01_MEMORY_SAMPLES_PLAN.md, step 3. Its **Done
+when:** compares a sample's pss with `dumpsys meminfo`'s TOTAL PSS within
+5%. That cannot hold: TOTAL PSS includes the driver's graphics memory (GL
+and EGL mtrack), which section 2 says is in neither of a sample's numbers.
+On the S23 Felt's smaps_rollup gave Pss 83,392 kB while `dumpsys meminfo`
+gave TOTAL PSS 338,007 kB with GL mtrack 207,492 kB and EGL mtrack 49,680
+kB, leaving 80,835 kB. The check is made against TOTAL PSS less those two
+lines, within 5%; the rest of step 3 stands.
