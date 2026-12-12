@@ -2581,3 +2581,14 @@ New planned work: `Audio::pause_capture`, `resume_capture` and `capture_paused`,
 - **A one-finger tap cycles the mode as it ends,** no longer as it
   starts. Otherwise the first finger of a two-finger tap would also change
   the mode.
+
+## 2026-12-12 14:55 EST — libmobile 0.5.12 and plugin files through libmorph-build
+
+Plan: libmobile's docs/design/20261212_01_PLUGIN_FILES_PLAN.md, its
+follow-up "libmorph-build turns `plugin-files` on in a patch release",
+asked for by the owner. libmorph and libmorph-build move from libmobile
+0.5.11 to 0.5.12 (compatible) together, so an app can build with both;
+libmorph-build enables libmobile's `plugin-files`, so
+`libmorph_build::gradle::Project::plugin_root` and
+`gradle::plugin_file` are available through its re-export. Patch
+releases: libmorph 0.13.4, libmorph-build 0.5.10.
