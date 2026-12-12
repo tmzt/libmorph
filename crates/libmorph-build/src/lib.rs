@@ -49,6 +49,18 @@
 //!     .expect("gradle project");
 //! ```
 //!
+//! A plugin that ships in a crate of its own and describes itself in a
+//! `libmobile-plugin.toml` (libmobile 0.5.12, its `plugin-files` feature,
+//! which this crate turns on) is registered by where it is, with
+//! `Project::plugin_root`; see `gradle::plugin_file`:
+//!
+//! ```ignore
+//! libmorph_build::gradle_project("dev.tmzt.felt.poker")
+//!     .plugin_root(adsim::build::root(), None)
+//!     .generate()
+//!     .expect("gradle project");
+//! ```
+//!
 //! libmorph's own build script republishes libmobile's Gradle handoff under
 //! libmorph's `links` key, which Cargo exposes to the app's build script
 //! because the app depends on libmorph directly.

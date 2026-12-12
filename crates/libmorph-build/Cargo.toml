@@ -1,14 +1,16 @@
 [package]
 name = "libmorph-build"
-version = "0.5.9"
+version = "0.5.10"
 edition = "2024"
 license = "MIT OR Apache-2.0"
 description = "Build-script helpers for libmorph apps: Gradle project generation for Android, and macOS app bundles"
 repository = "https://github.com/tmzt/libmorph"
 
 [dependencies]
+# `plugin-files`: gradle::plugin_file and Project::plugin_root (a plugin
+# described by its own libmobile-plugin.toml).
 # `icons`: gradle::Icon and Project::icon (host-only; this crate is a
-libmobile = { git = "https://github.com/tmzt/libmobile", rev = "7ba2b9ab71eb38a71d1bd6d47a906520465041ca", features = ["icons"] }
+libmobile = { git = "https://github.com/tmzt/libmobile", rev = "0c294fbc0771c0a14c7904882ae88cb6acdba23f", features = ["icons", "plugin-files"] }
 # `macos`: the bundle's .icns, made from the app's icon PNG (the version
 # libmobile's `icons` already builds).
 image = { version = "0.25", default-features = false, features = ["png"] }

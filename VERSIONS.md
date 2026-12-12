@@ -884,3 +884,12 @@ can build with both. A patch bump.
 
 libmobile 0.5.11 to 0.5.12 (compatible), with libmorph-build 0.5.10, so
 an app can build with both. No public API changes. A patch bump.
+
+## libmorph-build 0.5.10 — 2026-12-12 (tag `libmorph-build-v0.5.10`)
+
+libmobile 0.5.11 to 0.5.12 (compatible), with libmorph 0.13.4, and
+libmobile's `plugin-files` feature turned on. Additive, so a patch bump:
+
+- Added: `gradle::Project::plugin_root(path, group)` and
+  `gradle::plugin_file` (re-exported from libmobile 0.5.12): an app plugin
+  described by its own `libmobile-plugin.toml`, registered by where it is.
