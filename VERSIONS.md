@@ -893,3 +893,22 @@ libmobile's `plugin-files` feature turned on. Additive, so a patch bump:
 - Added: `gradle::Project::plugin_root(path, group)` and
   `gradle::plugin_file` (re-exported from libmobile 0.5.12): an app plugin
   described by its own `libmobile-plugin.toml`, registered by where it is.
+
+## libmorph 0.13.5 — 2026-12-12 (tag `v0.13.5`)
+
+Memory samples (plan `docs/design/20261212_01_MEMORY_SAMPLES_PLAN.md`).
+Additive, so a patch bump:
+
+- Added: `MemorySample` (`#[non_exhaustive]`: `why`, `process`, `gpu`,
+  `frames`), `ProcessMemory` (`#[non_exhaustive]`: `rss_kb`, `pss_kb`,
+  `pss_anon_kb`, `pss_file_kb`, `swap_pss_kb`, from
+  `/proc/self/smaps_rollup` on Android and Linux) and `GpuMemory`
+  (`#[non_exhaustive]`: `allocated_bytes`, `reserved_bytes`, from wgpu's
+  allocator report).
+- Added: `MorphContext::memory_sample(why) -> MemorySample`, which logs
+  `libmorph: memory at <why>: …` and returns the sample;
+  `MorphContext::set_memory_samples(Option<Duration>)`, which logs a
+  sample on that interval while the app runs and one at each resume and
+  suspend, off by default; and `MorphContext::memory_samples()`.
+- Added: the script verb `memory-sample <why>` (`script::Command::MemorySample`,
+  a new variant of the `#[non_exhaustive]` `Command`).
