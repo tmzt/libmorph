@@ -2592,3 +2592,11 @@ libmorph-build enables libmobile's `plugin-files`, so
 `libmorph_build::gradle::Project::plugin_root` and
 `gradle::plugin_file` are available through its re-export. Patch
 releases: libmorph 0.13.4, libmorph-build 0.5.10.
+
+## 2026-12-12 16:04 EST — memory samples (draft plan)
+
+Plan: docs/design/20261212_01_MEMORY_SAMPLES_PLAN.md, drafted at the
+owner's request after Felt slowed the S23. `MorphContext::memory_sample`
+and `set_memory_samples` will log the process's memory and wgpu's
+allocator report, on a timer and on request; no code until the owner
+approves the plan.
