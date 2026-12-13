@@ -1,7 +1,7 @@
 ---
 title: Frames on request, the same on desktop, web and Android
 date: 2026-12-13
-status: Draft
+status: In implementation
 covers:
   - "`MorphContext::request_frame()` and `request_frame_at(Instant)`: an app asks for a frame when something changes, or for one at a known time"
   - "`MorphContext::frame_requester()`: a `FrameRequester` (Send + Clone) for asking from another thread"
@@ -778,3 +778,11 @@ list or a count of frames. Throughout the two amendments before this one:
 So an app opts in with
 `Launch::default().frame_pacing(FramePacing::OnRequest)`. The VERSIONS.md
 paragraph, the README section and the tests use these names.
+
+## Amendment — 2026-12-13 04:41 EST: implementation started; the document is now immutable
+
+The owner approved the plan ("start building the libmorph frames plan in
+subagent/worktree"). Implementation starts with step 1, in this commit,
+which moves libmobile to 0.5.13 (`dac9fba`, tag `v0.5.13`). The document
+is now immutable: it changes only on the owner's explicit instruction,
+and departures are recorded in `CHANGES.md` (Rule 1.7).
