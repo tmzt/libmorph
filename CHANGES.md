@@ -2678,3 +2678,11 @@ needed to make it work (Rule 1.7), by step:
   `t`. The checker reads raw captures with `od` and `wc` besides bash and
   awk. The 120 s Mac and S23 runs, the APK and the battery reading are
   still to do; their commands are in out/frames/LOG.md.
+
+## 2026-12-13 12:03 EST — Owner's approval: the 250 ms hold for a hidden window (frames on request plan, step 6)
+
+The owner approved keeping the departure recorded in the addendum above:
+a hidden or occluded surface holds its frame for 250 ms unless an event
+asks for one, under both `FramePacing` modes. It replaces a busy loop
+of about 22,000 redraws a second on a locked Mac. It is listed as
+Changed in VERSIONS.md's 0.14.0 entry.
