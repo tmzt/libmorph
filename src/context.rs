@@ -273,7 +273,8 @@ impl MorphContext {
     /// libmorph only calls with a device (see
     /// [`MorphApp`](crate::MorphApp)), it is always `Some`; there,
     /// `let Some(gpu) = ctx.gpu() else { return };` (with
-    /// `RenderStatus::Skipped` from `render`) never returns early.
+    /// `RenderStatus::Skipped` from `render`) never returns early, so it
+    /// never skips a due frame, which libmorph would log.
     #[must_use]
     pub fn gpu(&self) -> Option<Gpu> {
         self.device.as_ref().map(|opened| opened.gpu.clone())

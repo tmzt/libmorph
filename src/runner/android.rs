@@ -512,6 +512,16 @@ impl<A: MorphApp> Adapter<A> {
         }
     }
 
+    /// A `libmorph::frames` trace line for an activity event.
+    fn trace_lifecycle(&self, what: &str) {
+        if let Some(shell) = &self.shell {
+            shell
+                .ctx
+                .frames
+                .trace(format_args!("ev=lifecycle what={what}"));
+        }
+    }
+
     /// Ask for a frame for an event libmorph handles itself.
     fn request(&mut self, why: FrameReason) {
         if let Some(shell) = &mut self.shell {
@@ -551,12 +561,14 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
             MobileEvent::Resume => {
                 self.resumed = true;
                 self.request(FrameReason::Resume);
+                self.trace_lifecycle("resume");
                 if let Some(shell) = &self.shell {
                     shell.ctx.audio.resume();
                 }
             }
             MobileEvent::Pause => {
                 self.resumed = false;
+                self.trace_lifecycle("pause");
                 if let Some(shell) = &self.shell {
                     shell.ctx.audio.pause();
                 }

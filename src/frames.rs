@@ -154,6 +154,130 @@ impl std::fmt::Display for FrameReasons {
     }
 }
 
+/// The log target of the machine-readable trace lines.
+pub(crate) const TRACE_TARGET: &str = "libmorph::frames";
+
+/// The window of the `Skipped` line and the debug line.
+pub(crate) const LOG_WINDOW: Duration = Duration::from_secs(5);
+
+/// The two rate-limited lines about frames (plan 20261213_01, step 5): a
+/// due frame the app skipped (decision 6), one line per [`LOG_WINDOW`] with
+/// a count and the reasons it was due; and, at debug level, the frames
+/// drawn per window while any are, silent while idle.
+#[derive(Debug, Default)]
+pub(crate) struct FrameLog {
+    skipped: Window,
+    drawn: Window,
+}
+
+/// One window's count and the reasons seen in it.
+#[derive(Debug, Default)]
+struct Window {
+    since: Option<Instant>,
+    count: u32,
+    reasons: FrameReasons,
+}
+
+impl Window {
+    fn add(&mut self, now: Instant, reasons: FrameReasons) {
+        self.since.get_or_insert(now);
+        self.count += 1;
+        self.reasons.extend(reasons);
+    }
+
+    fn deadline(&self) -> Option<Instant> {
+        self.since.map(|since| since + LOG_WINDOW)
+    }
+
+    /// The count and reasons, and the window closed, if it has run its
+    /// length by `now` (or whatever its length, with `force`).
+    fn close(&mut self, now: Instant, force: bool) -> Option<(u32, FrameReasons)> {
+        let due = self.deadline().is_some_and(|deadline| now >= deadline);
+        if self.count == 0 || !(due || force) {
+            return None;
+        }
+        let closed = (self.count, self.reasons);
+        *self = Self::default();
+        Some(closed)
+    }
+}
+
+impl FrameLog {
+    /// A due frame was drawn.
+    pub(crate) fn drawn(&mut self, now: Instant, reasons: FrameReasons) {
+        self.flush(now);
+        self.drawn.add(now, reasons);
+    }
+
+    /// The app returned `Skipped` for a due frame.
+    pub(crate) fn skipped(&mut self, now: Instant, reasons: FrameReasons) {
+        self.flush(now);
+        self.skipped.add(now, reasons);
+    }
+
+    /// When the open windows end, for the loop's wait, so a line is logged
+    /// on time even if no frame follows. The debug window only when debug
+    /// lines are on.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        let drawn = if log::log_enabled!(target: "libmorph", log::Level::Debug) {
+            self.drawn.deadline()
+        } else {
+            None
+        };
+        [self.skipped.deadline(), drawn].into_iter().flatten().min()
+    }
+
+    /// Log and close the windows that have run their length.
+    pub(crate) fn flush(&mut self, now: Instant) {
+        for line in self.lines(now, false) {
+            Self::log(&line);
+        }
+    }
+
+    /// Log whatever is counted: the end of the run.
+    pub(crate) fn finish(&mut self, now: Instant) {
+        for line in self.lines(now, true) {
+            Self::log(&line);
+        }
+    }
+
+    fn log(line: &Line) {
+        match line {
+            Line::Skipped(text) => log::info!("{text}"),
+            Line::Drawn(text) => log::debug!("{text}"),
+        }
+    }
+
+    /// The lines due at `now` (all of them, with `force`).
+    fn lines(&mut self, now: Instant, force: bool) -> Vec<Line> {
+        let mut lines = Vec::new();
+        if let Some((count, reasons)) = self.skipped.close(now, force) {
+            let frames = if count == 1 { "frame" } else { "frames" };
+            lines.push(Line::Skipped(format!(
+                "libmorph: render skipped {count} due {frames} in {} s (last due: {}); \
+                 a skipped frame's image is dropped unpresented",
+                LOG_WINDOW.as_secs(),
+                reasons.to_string().replace(',', ", ")
+            )));
+        }
+        if let Some((count, reasons)) = self.drawn.close(now, force) {
+            lines.push(Line::Drawn(format!(
+                "libmorph: {} s: {count} frames ({})",
+                LOG_WINDOW.as_secs(),
+                reasons.to_string().replace(',', ", ")
+            )));
+        }
+        lines
+    }
+}
+
+/// A line [`FrameLog`] logs.
+#[derive(Debug, PartialEq, Eq)]
+enum Line {
+    Skipped(String),
+    Drawn(String),
+}
+
 /// The refresh period assumed where the platform gives none, for `dt`'s cap.
 pub(crate) const DEFAULT_PERIOD: Duration = Duration::from_nanos(16_666_667);
 
@@ -250,6 +374,8 @@ pub(crate) struct FrameSchedule {
     /// Requests the app made (`request_frame`, `request_frame_at`, a
     /// requester), for a scripted run's log.
     app_requests: Arc<AtomicU64>,
+    /// When libmorph called `init`: `t=0` of the trace lines.
+    origin: Instant,
 }
 
 impl Default for FrameSchedule {
@@ -273,6 +399,29 @@ impl FrameSchedule {
             dt: Duration::ZERO,
             shared: Arc::default(),
             app_requests: Arc::default(),
+            origin: Instant::now(),
+        }
+    }
+
+    /// `t=0` of the trace lines: libmorph is about to call `init`.
+    pub(crate) fn set_origin(&mut self, origin: Instant) {
+        self.origin = origin;
+    }
+
+    /// Seconds since `init`, for the trace lines.
+    pub(crate) fn t(&self, now: Instant) -> f64 {
+        now.saturating_duration_since(self.origin).as_secs_f64()
+    }
+
+    /// One trace line under the `libmorph::frames` target, in the key=value
+    /// form of the `idle` example's log: `frames t=<s> ev=<what> <rest>`.
+    pub(crate) fn trace(&self, event: std::fmt::Arguments<'_>) {
+        if log::log_enabled!(target: TRACE_TARGET, log::Level::Trace) {
+            log::trace!(
+                target: TRACE_TARGET,
+                "frames t={:.6} {event}",
+                self.t(Instant::now())
+            );
         }
     }
 
@@ -296,6 +445,8 @@ impl FrameSchedule {
         self.reasons.insert(why);
         if why.by_app() {
             self.app_requests.fetch_add(1, Ordering::Relaxed);
+        } else if why != FrameReason::Continuous {
+            self.trace(format_args!("ev=schedule reason={}", why.name()));
         }
         if self.in_frame {
             self.chained = true;
@@ -582,6 +733,51 @@ mod tests {
         s.abort_frame(served);
         assert!(s.poll(t0));
         assert_eq!(s.begin_frame(t0).to_string(), "app,resize");
+    }
+
+    /// Decision 6: several skips within 5 s are one line, with the count
+    /// and the reasons; a skip in a later window is another.
+    #[test]
+    fn skipped_frames_are_one_line_per_window() {
+        let t0 = Instant::now();
+        let mut log = FrameLog::default();
+        let mut resize = FrameReasons::default();
+        resize.insert(FrameReason::Resize);
+        let mut app = FrameReasons::default();
+        app.insert(FrameReason::App);
+        log.skipped(t0, resize);
+        log.skipped(t0 + ms(1000), app);
+        log.skipped(t0 + ms(4900), app);
+        assert!(log.lines(t0 + ms(4999), false).is_empty(), "within 5 s");
+        assert_eq!(log.deadline(), Some(t0 + ms(5000)));
+        let lines = log.lines(t0 + ms(5000), false);
+        assert_eq!(
+            lines,
+            [Line::Skipped(
+                "libmorph: render skipped 3 due frames in 5 s (last due: app, resize); \
+                 a skipped frame's image is dropped unpresented"
+                    .into()
+            )]
+        );
+        assert!(log.lines(t0 + ms(9000), true).is_empty(), "nothing since");
+        log.skipped(t0 + ms(12_000), app);
+        assert_eq!(log.lines(t0 + ms(12_001), true).len(), 1, "the run's end");
+    }
+
+    #[test]
+    fn the_debug_line_counts_frames_and_is_silent_while_idle() {
+        let t0 = Instant::now();
+        let mut log = FrameLog::default();
+        let mut reasons = FrameReasons::default();
+        reasons.insert(FrameReason::Continuous);
+        for i in 0..300 {
+            log.drawn(t0 + ms(i * 16), reasons);
+        }
+        assert_eq!(
+            log.lines(t0 + ms(5000), false),
+            [Line::Drawn("libmorph: 5 s: 300 frames (continuous)".into())]
+        );
+        assert!(log.lines(t0 + ms(60_000), false).is_empty(), "idle: silent");
     }
 
     #[test]

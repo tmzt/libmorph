@@ -6,7 +6,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 use crate::context::Target;
-use crate::frames::FrameReason;
+use crate::frames::{FrameLog, FrameReason};
 use crate::gpu::WgpuConfig;
 use crate::log_once::log_once;
 use crate::{Frame, MorphApp, MorphContext, MorphError, Owned, RenderStatus, Touch};
@@ -116,6 +116,8 @@ pub(crate) struct Shell<A> {
     /// the main window's frames already run it (plan 20261206_01,
     /// decision 4).
     pub update_held: bool,
+    /// The `Skipped` line and the debug line (plan 20261213_01, step 5).
+    frame_log: FrameLog,
 }
 
 impl<A: MorphApp> Shell<A> {
@@ -155,7 +157,8 @@ impl<A: MorphApp> Shell<A> {
         // needs from `OWNS` is read once, here, before `init`.
         ctx.owns_frame = A::OWNS.contains(Owned::FRAME);
         ctx.disk.watch = A::DISK_WATCH;
-        // The first frame, after `init`.
+        // The first frame, after `init`; the trace lines count from here.
+        ctx.frames.set_origin(Instant::now());
         ctx.frames.request(FrameReason::Surface);
         let mut app = A::init(&mut ctx);
         if ctx.audio.capture_format().is_some() {
@@ -179,6 +182,7 @@ impl<A: MorphApp> Shell<A> {
             #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
             overlay_wanted: false,
             update_held: false,
+            frame_log: FrameLog::default(),
         };
         shell.disk_start();
         shell
@@ -403,6 +407,9 @@ impl<A: MorphApp> Shell<A> {
     /// then `on_resume` if the app was suspended.
     fn install(&mut self, target: Target, restored: bool) {
         self.ctx.target = Some(target);
+        self.ctx
+            .frames
+            .trace(format_args!("ev=lifecycle what=surface-created"));
         self.off_since = None;
         // Frame time does not accumulate across a suspension: the next
         // `dt` is capped, as after any wait.
@@ -556,6 +563,7 @@ impl<A: MorphApp> Shell<A> {
             self.ctx.audio.next_deadline(),
             self.ctx.memory_sampler.next_deadline(),
             self.ctx.frames.deadline(),
+            self.frame_log.deadline(),
         ]
         .into_iter()
         .flatten()
@@ -633,6 +641,11 @@ impl<A: MorphApp> Shell<A> {
     /// Drop the surface (it must not outlive the platform window) and tell
     /// the app, unless it already knows it is suspended.
     pub fn detach(&mut self) {
+        if self.ctx.target.is_some() {
+            self.ctx
+                .frames
+                .trace(format_args!("ev=lifecycle what=surface-lost"));
+        }
         self.ctx.target = None;
         // A surface waiting for a restore goes with the window too.
         self.pending = None;
@@ -701,6 +714,8 @@ impl<A: MorphApp> Shell<A> {
     /// The end of the run, however it came: `on_suspend` exactly once (unless
     /// the app is already suspended), then the surface, then the app.
     pub fn shutdown(mut self) {
+        let now = self.now();
+        self.frame_log.finish(now);
         if self.lifecycle.suspend() {
             self.app.on_suspend(&mut self.ctx);
             self.gpu_report("suspend");
@@ -713,6 +728,10 @@ impl<A: MorphApp> Shell<A> {
 
     pub fn resize(&mut self, (width, height): (u32, u32)) {
         let size = (width.max(1), height.max(1));
+        self.ctx.frames.trace(format_args!(
+            "ev=lifecycle what=resize size={}x{}",
+            size.0, size.1
+        ));
         // A scripted run has no surface to configure: its texture is
         // replaced at the new size instead, which is what a window being
         // resized does to an offscreen target. Without this the whole
@@ -891,6 +910,7 @@ impl<A: MorphApp> Shell<A> {
     /// changes in one of those hooks requests a frame there.
     pub fn pump(&mut self) {
         let now = self.now();
+        self.frame_log.flush(now);
         if self.ctx.memory_sampler.tick(now) {
             self.ctx.memory_sample("timer");
         }
@@ -922,6 +942,19 @@ impl<A: MorphApp> Shell<A> {
         if reached {
             self.ctx.frames.end_frame();
             self.ctx.memory_sampler.frame();
+            let drawn = status == FrameStatus::Presented;
+            let now = self.now();
+            if drawn {
+                self.frame_log.drawn(now, served);
+            } else if !A::OWNS.contains(Owned::FRAME) {
+                // A managed app returned `Skipped` for a due frame
+                // (decision 6): today's behaviour, and a line per 5 s.
+                self.frame_log.skipped(now, served);
+            }
+            self.ctx.frames.trace(format_args!(
+                "ev=frame reasons={served} status={}",
+                if drawn { "drawn" } else { "skipped" }
+            ));
         } else {
             // No surface image to draw into: the frame is asked for again.
             self.ctx.frames.abort_frame(served);

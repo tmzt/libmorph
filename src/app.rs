@@ -41,6 +41,14 @@ impl Resize {
 
 /// The surface texture for one frame. libmorph presents it after
 /// [`MorphApp::render`] returns [`RenderStatus::Drawn`].
+///
+/// A frame is run only when it is due (plan 20261213_01): under the
+/// default [`FramePacing::Continuous`](crate::FramePacing::Continuous),
+/// every vsync; under [`FramePacing::OnRequest`](crate::FramePacing::OnRequest),
+/// when the app asked with [`MorphContext::request_frame`] or
+/// [`MorphContext::request_frame_at`], or libmorph did for an event the app
+/// cannot know about (a new surface, a resize, a resume). When it is
+/// expected on screen is [`MorphContext::frame_target`].
 pub struct Frame<'a> {
     pub view: &'a wgpu::TextureView,
     pub format: wgpu::TextureFormat,
@@ -49,6 +57,14 @@ pub struct Frame<'a> {
 }
 
 /// Whether the frame [`MorphApp::render`] was given needs presenting.
+///
+/// `render` is called only for a due frame, so a due frame is normally
+/// `Drawn`. `Skipped` keeps the previous frame on screen, and libmorph
+/// logs it, one line per 5 s with a count and the reasons the frame was
+/// due; the acquired image is dropped unpresented. Under
+/// [`FramePacing::OnRequest`](crate::FramePacing::OnRequest), call
+/// [`MorphContext::request_frame`] before skipping if the frame must be
+/// drawn soon after.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum RenderStatus {
     /// The app drew into `frame.view`; libmorph presents it.
@@ -335,7 +351,18 @@ pub trait MorphApp: Sized + 'static {
     /// `Some` here (plan `20261111_03`, decision 4).
     fn init(ctx: &mut MorphContext) -> Self;
 
-    /// Advance state by `dt`, once per frame before [`render`](Self::render).
+    /// Advance state by `dt`, once per due frame before
+    /// [`render`](Self::render) (or [`construct_frame`](Self::construct_frame)).
+    /// Under [`FramePacing::OnRequest`](crate::FramePacing::OnRequest) it is
+    /// not called while no frame is due: an app that animates calls
+    /// [`ctx.request_frame()`](MorphContext::request_frame) from each frame
+    /// to get the next.
+    ///
+    /// `dt` is the time between this frame's
+    /// [`target`](MorphContext::frame_target) and the last one's, capped
+    /// at one refresh period for the first frame after a wait (a frame the
+    /// last one did not request), so an animation started by an event
+    /// begins with a normal step. Scripted runs give a fixed `dt`.
     ///
     /// Always called with a device: [`ctx.gpu()`](MorphContext::gpu) is
     /// `Some` here (plan `20261111_03`, decision 4).
@@ -344,10 +371,14 @@ pub trait MorphApp: Sized + 'static {
     }
 
     /// Record and submit this frame's work to `frame.view`, and say whether
-    /// anything needs presenting.
+    /// anything needs presenting. Called only for a due frame (see
+    /// [`Frame`]); a request made here, with
+    /// [`ctx.request_frame()`](MorphContext::request_frame), is for the
+    /// next frame.
     ///
     /// [`RenderStatus::Skipped`] is the app's claim about its own output:
-    /// libmorph presents nothing and whatever is on screen stays there.
+    /// libmorph presents nothing and whatever is on screen stays there,
+    /// and logs that a due frame was skipped (one line per 5 s).
     /// [`update`](Self::update) still runs on a skipped frame - a skip says
     /// "do not present", not "do not simulate". Two things sit outside the
     /// claim. The desktop overlay is drawn into the same frame, so it is
@@ -373,8 +404,8 @@ pub trait MorphApp: Sized + 'static {
         RenderStatus::Skipped
     }
 
-    /// Construct and present this iteration's frame. Called once per
-    /// iteration when [`OWNS`](Self::OWNS) contains [`Owned::FRAME`],
+    /// Construct and present this frame. Called once per due frame (see
+    /// [`Frame`]) when [`OWNS`](Self::OWNS) contains [`Owned::FRAME`],
     /// after [`update`](Self::update), in place of libmorph's acquire,
     /// [`render`](Self::render), desktop overlay and present.
     ///
@@ -382,9 +413,11 @@ pub trait MorphApp: Sized + 'static {
     /// [`ctx.acquire_frame()`](MorphContext::acquire_frame), or do not,
     /// and present with
     /// [`ctx.present_frame(frame)`](MorphContext::present_frame), or drop
-    /// the frame to skip this iteration. Presenting every iteration lets
-    /// `Fifo` pace the loop as a managed app's does; not acquiring returns
-    /// at once and the host calls the next iteration as soon as it can.
+    /// the frame to skip it. Frames are paced by the platform's redraws,
+    /// as a managed app's are: every vsync under the default
+    /// [`FramePacing::Continuous`](crate::FramePacing::Continuous), and
+    /// only when requested under
+    /// [`FramePacing::OnRequest`](crate::FramePacing::OnRequest).
     ///
     /// **A frame acquired here is presented or dropped before this
     /// returns.** Pacing, and when to call
