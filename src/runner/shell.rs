@@ -15,6 +15,23 @@ use crate::{GpuEvent, GpuInBackground};
 #[cfg(not(any(target_os = "android", target_arch = "wasm32")))]
 use super::overlay::Overlay;
 
+/// How long a frame whose surface gave no image (a hidden window) waits
+/// before it is tried again, unless an event asks for a frame first.
+const HOLD: Duration = Duration::from_millis(250);
+
+/// Whether a frame reached the app, and if not, when it is tried again.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Outcome {
+    /// `update` and `render` (or `construct_frame`) ran.
+    Reached,
+    /// No image this time (a timeout, an outdated or lost surface): asked
+    /// for again at once.
+    Retry,
+    /// No image while the surface is hidden: asked for again after
+    /// [`HOLD`], or at the next event's request.
+    Hold,
+}
+
 /// What a frame came to.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum FrameStatus {
@@ -934,12 +951,12 @@ impl<A: MorphApp> Shell<A> {
             return FrameStatus::Skipped;
         }
         let served = self.ctx.frames.begin_frame(target);
-        let (status, reached) = if A::OWNS.contains(Owned::FRAME) {
-            (self.app_frame(), true)
+        let (status, outcome) = if A::OWNS.contains(Owned::FRAME) {
+            (self.app_frame(), Outcome::Reached)
         } else {
             self.managed_frame()
         };
-        if reached {
+        if outcome == Outcome::Reached {
             self.ctx.frames.end_frame();
             self.ctx.memory_sampler.frame();
             let drawn = status == FrameStatus::Presented;
@@ -956,8 +973,10 @@ impl<A: MorphApp> Shell<A> {
                 if drawn { "drawn" } else { "skipped" }
             ));
         } else {
-            // No surface image to draw into: the frame is asked for again.
-            self.ctx.frames.abort_frame(served);
+            // No surface image to draw into: the frame is asked for again,
+            // at once, or after a hold while the surface is hidden.
+            let hold = (outcome == Outcome::Hold).then(|| Instant::now() + HOLD);
+            self.ctx.frames.abort_frame(served, hold);
         }
         status
     }
@@ -994,11 +1013,11 @@ impl<A: MorphApp> Shell<A> {
     }
 
     /// Update, then render and present if the surface hands out a texture
-    /// and the app says the frame needs presenting. The flag is whether
-    /// the app was reached (`update` and `render` ran).
-    fn managed_frame(&mut self) -> (FrameStatus, bool) {
+    /// and the app says the frame needs presenting, and whether the app was
+    /// reached (`update` and `render` ran).
+    fn managed_frame(&mut self) -> (FrameStatus, Outcome) {
         let surface = match &self.ctx.target {
-            None => return (FrameStatus::Skipped, false),
+            None => return (FrameStatus::Skipped, Outcome::Hold),
             Some(Target::Surface(surface, _)) => surface,
             #[cfg(script_runner)]
             Some(Target::Offscreen(texture)) => {
@@ -1012,26 +1031,28 @@ impl<A: MorphApp> Shell<A> {
                     RenderStatus::Drawn => FrameStatus::Presented,
                     RenderStatus::Skipped => FrameStatus::Skipped,
                 };
-                return (status, true);
+                return (status, Outcome::Reached);
             }
         };
         let texture = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) => Ok(texture),
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => Err(texture),
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return (FrameStatus::Skipped, false);
+            wgpu::CurrentSurfaceTexture::Timeout => return (FrameStatus::Skipped, Outcome::Retry),
+            // A hidden window: tried again after a hold, or when shown.
+            wgpu::CurrentSurfaceTexture::Occluded => {
+                return (FrameStatus::Skipped, Outcome::Hold);
             }
             wgpu::CurrentSurfaceTexture::Outdated => {
                 self.ctx.reconfigure();
-                return (FrameStatus::Skipped, false);
+                return (FrameStatus::Skipped, Outcome::Retry);
             }
             wgpu::CurrentSurfaceTexture::Lost => {
                 self.ctx.target = None;
-                return (FrameStatus::Lost, false);
+                return (FrameStatus::Lost, Outcome::Retry);
             }
             wgpu::CurrentSurfaceTexture::Validation => {
                 log::error!("libmorph: validation error acquiring the surface texture");
-                return (FrameStatus::Skipped, false);
+                return (FrameStatus::Skipped, Outcome::Hold);
             }
         };
         let suboptimal = texture.is_err();
@@ -1050,7 +1071,7 @@ impl<A: MorphApp> Shell<A> {
             if suboptimal {
                 self.ctx.reconfigure();
             }
-            return (FrameStatus::Skipped, true);
+            return (FrameStatus::Skipped, Outcome::Reached);
         }
         // A frame is only drawn with a device.
         if let Some(opened) = &self.ctx.device {
@@ -1059,7 +1080,7 @@ impl<A: MorphApp> Shell<A> {
         if suboptimal {
             self.ctx.reconfigure();
         }
-        (FrameStatus::Presented, true)
+        (FrameStatus::Presented, Outcome::Reached)
     }
 
     /// `update`, once per due frame, with `dt` between this frame's target

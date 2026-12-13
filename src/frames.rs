@@ -359,6 +359,11 @@ pub(crate) struct FrameSchedule {
     /// The runner asked the platform for a redraw for what is pending; its
     /// redraw wakes the loop, so `at` is not a deadline meanwhile.
     asked: bool,
+    /// The surface had no image to give (a hidden window): nothing is
+    /// asked for until this time, or until an event requests a frame.
+    held: Option<Instant>,
+    /// The target before the running frame's, put back if it is aborted.
+    prev_target: Option<Instant>,
     /// A frame is running (between `begin_frame` and `end_frame`).
     in_frame: bool,
     /// The frame now running asked for the next one.
@@ -391,6 +396,8 @@ impl FrameSchedule {
             reasons: FrameReasons::default(),
             at: None,
             asked: false,
+            held: None,
+            prev_target: None,
             in_frame: false,
             chained: false,
             last_chained: false,
@@ -443,6 +450,7 @@ impl FrameSchedule {
     /// Ask for a frame. Made while a frame runs, it is for the next one.
     pub(crate) fn request(&mut self, why: FrameReason) {
         self.reasons.insert(why);
+        self.held = None;
         if why.by_app() {
             self.app_requests.fetch_add(1, Ordering::Relaxed);
         } else if why != FrameReason::Continuous {
@@ -495,6 +503,11 @@ impl FrameSchedule {
     /// for a redraw. Asking again while one is outstanding is harmless.
     pub(crate) fn poll(&mut self, now: Instant) -> bool {
         self.take_requester();
+        if self.held.is_some_and(|until| now < until) {
+            self.asked = false;
+            return false;
+        }
+        self.held = None;
         let wanted = !self.reasons.is_empty() || self.at_due(now);
         self.asked = wanted;
         wanted
@@ -504,6 +517,9 @@ impl FrameSchedule {
     /// `at` (at it where the period is unknown), unless a redraw has been
     /// asked for already, which wakes the loop by itself.
     pub(crate) fn deadline(&self) -> Option<Instant> {
+        if let Some(until) = self.held {
+            return Some(until);
+        }
         if self.asked {
             return None;
         }
@@ -537,7 +553,7 @@ impl FrameSchedule {
         } else {
             step.min(self.period.unwrap_or(DEFAULT_PERIOD))
         };
-        self.target = Some(target);
+        self.prev_target = self.target.replace(target);
         self.asked = false;
         self.in_frame = true;
         self.chained = false;
@@ -545,8 +561,12 @@ impl FrameSchedule {
     }
 
     /// The frame did not reach the app (no surface image to draw into):
-    /// what it would have served is pending again.
-    pub(crate) fn abort_frame(&mut self, served: FrameReasons) {
+    /// what it would have served is pending again, asked for at once, or,
+    /// with `hold` (the surface is hidden), not before that time unless an
+    /// event requests a frame first, so a hidden window does not spin.
+    pub(crate) fn abort_frame(&mut self, served: FrameReasons, hold: Option<Instant>) {
+        self.target = self.prev_target;
+        self.held = hold;
         let mut served = served;
         if served.contains(FrameReason::AppAt) {
             // The time it served has passed: a plain request now.
@@ -730,9 +750,28 @@ mod tests {
         s.request_at(t0);
         s.request(FrameReason::Resize);
         let served = s.begin_frame(t0);
-        s.abort_frame(served);
+        s.abort_frame(served, None);
         assert!(s.poll(t0));
         assert_eq!(s.begin_frame(t0).to_string(), "app,resize");
+    }
+
+    /// A hidden window's surface gives no image: the frame waits for the
+    /// hold to pass, or for an event's request, rather than spinning.
+    #[test]
+    fn a_frame_with_no_image_is_held() {
+        let t0 = Instant::now();
+        let mut s = FrameSchedule::new(FramePacing::Continuous);
+        s.request(FrameReason::Surface);
+        let served = s.begin_frame(t0);
+        s.abort_frame(served, Some(t0 + ms(250)));
+        assert!(!s.poll(t0 + ms(10)), "held");
+        assert_eq!(s.deadline(), Some(t0 + ms(250)));
+        assert!(s.poll(t0 + ms(250)), "tried again after the hold");
+        let served = s.begin_frame(t0 + ms(250));
+        s.abort_frame(served, Some(t0 + ms(500)));
+        s.request(FrameReason::Shown);
+        assert!(s.poll(t0 + ms(260)), "an event ends the hold");
+        assert_eq!(s.target(), None, "no frame ran");
     }
 
     /// Decision 6: several skips within 5 s are one line, with the count
