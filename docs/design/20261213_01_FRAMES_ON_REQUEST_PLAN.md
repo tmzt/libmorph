@@ -725,3 +725,42 @@ only on request" and its smallest-move advice), and adds to sections 3,
 7. **Who opts in:** the `idle` example (step 6) and Felt (step 8) use
    `Frames::OnRequest`. Every other example stays `Continuous` and must
    run exactly as before (step 3's Done when).
+
+## Amendment — 2026-12-13 01:23 EST: Launch's window field becomes crate-private, set with a builder method
+
+On the owner's instruction ("yes, add that amendment"), after asking why
+`Launch::window` was public. Nothing outside libmorph reads it: its only
+readers are `runner/winit.rs` (`start::<A>(Some(launch.window))`) and
+`script.rs` (`desktop_size(launch.window)`), and every example, Felt
+included, builds `Launch` with `Launch::new`. It became public with the
+desktop feature (commit 12085a7) without a reader that needed it. This
+replaces item 3 of the amendment before this one (`#[non_exhaustive]`)
+and adds to its item 5.
+
+1. `Launch`'s fields are `pub(crate)`:
+
+   ```rust
+   #[derive(Clone, Debug)]
+   pub struct Launch {
+       pub(crate) window: Window,
+       pub(crate) frames: Frames,
+   }
+   impl Launch {
+       pub const fn new(window: Window) -> Self; // frames: Continuous
+       pub fn window(self, window: Window) -> Self;
+       pub fn frames(self, frames: Frames) -> Self;
+   }
+   impl Default for Launch { /* Window::Emulated, Frames::Continuous */ }
+   ```
+
+   No getters and no `window_mut()`: a `Launch` is set up once and handed
+   to `run_with` or `run_android_with`. A getter can be added later
+   without breaking anything.
+2. `Launch` is not marked `#[non_exhaustive]`: with no public fields it
+   cannot be built with braces, and later settings are additive.
+3. VERSIONS.md's 0.14.0 paragraph lists, among its breaking changes:
+   "`Launch`'s `window` field is no longer public; build it with
+   `Launch::new(window)` or `Launch::default().window(window)`."
+4. Step 2's host tests add: `Launch::default()` is `Window::Emulated` and
+   `Frames::Continuous`; `.window()` and `.frames()` set only their own
+   field.
