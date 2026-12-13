@@ -192,6 +192,9 @@ pub struct MorphContext {
     pub(crate) disk: crate::disk::DiskState,
     /// Memory samples' timer and frame count (plan 20261212_01).
     pub(crate) memory_sampler: crate::memory::Sampler,
+    /// Frames on request (plan 20261213_01): pending requests, the frame's
+    /// target and `dt`.
+    pub(crate) frames: crate::frames::FrameSchedule,
 }
 
 impl MorphContext {
@@ -240,6 +243,7 @@ impl MorphContext {
             memory_pressure: None,
             scripted_all_files_access: crate::shared_storage::AllFilesAccess::NotRequired,
             disk: crate::disk::DiskState::default(),
+            frames: crate::frames::FrameSchedule::default(),
         }
     }
 
@@ -360,6 +364,51 @@ impl MorphContext {
     /// suspended, then drops the surface and the app.
     pub fn exit(&mut self) {
         self.exit_requested = true;
+    }
+
+    /// Ask for a frame: what the app shows has changed. Paced by the
+    /// platform (winit's redraw, Android's vsync); every request made
+    /// before that frame is served by it. Called from
+    /// [`update`](crate::MorphApp::update) or
+    /// [`render`](crate::MorphApp::render), it asks for the next frame,
+    /// which is how an animation keeps going.
+    ///
+    /// Needed under [`FramePacing::OnRequest`](crate::FramePacing::OnRequest);
+    /// harmless under [`FramePacing::Continuous`](crate::FramePacing::Continuous),
+    /// the default, where every vsync is drawn anyway.
+    pub fn request_frame(&mut self) {
+        self.frames.request(crate::frames::FrameReason::App);
+    }
+
+    /// Ask for the first frame shown at or after `at`: an animation's next
+    /// step, a retry in 2.5 s, a countdown's next second. The earliest
+    /// pending time wins. libmorph wakes one refresh period before `at`,
+    /// so the frame it serves is the one whose
+    /// [`frame_target`](Self::frame_target) is the first at or after `at`.
+    /// A time already passed asks for the next frame.
+    pub fn request_frame_at(&mut self, at: crate::Instant) {
+        self.frames.request_at(at);
+    }
+
+    /// A handle for asking for a frame from another thread (a worker
+    /// finishing, a network reply). Each call of its
+    /// [`request_frame`](crate::FrameRequester::request_frame) wakes the
+    /// loop if it is waiting.
+    #[must_use]
+    pub fn frame_requester(&self) -> crate::FrameRequester {
+        self.frames.requester()
+    }
+
+    /// When the frame now running is expected on screen: on Android, the
+    /// vsync's frame time plus one refresh period; on the desktop and the
+    /// web, the redraw's time plus the display's refresh period where
+    /// winit gives one; in scripted runs, the script's clock. Compute what
+    /// to show from it rather than from the wall clock, so a change due at
+    /// `t` is on the first frame shown at or after `t`. Outside a frame it
+    /// is the last frame's target, or now before the first.
+    #[must_use]
+    pub fn frame_target(&self) -> crate::Instant {
+        self.frames.target().unwrap_or_else(crate::Instant::now)
     }
 
     /// A private directory for files the app keeps, created before

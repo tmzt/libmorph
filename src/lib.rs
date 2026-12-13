@@ -21,11 +21,13 @@ mod clipboard;
 mod config;
 mod context;
 pub mod disk;
+mod frames;
 mod gpu;
 mod input;
 pub mod intent;
 #[cfg(feature = "key-vault")]
 pub mod key_vault;
+mod launch;
 mod link;
 mod log_once;
 pub mod media;
@@ -57,6 +59,7 @@ pub use build_info::BuildInfo;
 pub use clipboard::{ClipboardError, ClipboardWrite};
 pub use config::{MORPH_ARGS_HELP, MorphError};
 pub use context::{AcquireError, AcquiredFrame, MorphContext};
+pub use frames::{FramePacing, FrameRequester};
 pub use gpu::{Gpu, GpuError, GpuEvent, GpuInBackground, LimitFailure, LimitsRequest};
 pub use input::{Cursor, Key, KeyStatus, Touch, TouchPhase};
 pub use intent::Intent;
@@ -65,6 +68,7 @@ pub use key_store::{
     FLAG_APP_UNLOCK_REQUIRED, FLAG_DEVICE_UNLOCK_REQUIRED, KeyStoreError, SealToken, SecretKey,
     Vault,
 };
+pub use launch::Launch;
 #[cfg(all(feature = "secure-store", not(target_os = "android")))]
 pub use libdevice::key_store;
 /// The key store (plan `20261022_06_KEY_STORE_PLAN.md`): the active
@@ -87,14 +91,18 @@ pub use text_input::{TextAction, TextInputEvent, TextInputOptions, TextKind};
 #[cfg(feature = "audio-cpal")]
 pub use audio::cpal;
 pub use libdevice;
+/// The time [`MorphContext::request_frame_at`] takes and
+/// [`MorphContext::frame_target`] gives: `std::time::Instant` on every
+/// target but wasm32, where it is `web_time`'s.
+pub use web_time::Instant;
 pub use wgpu;
 
 #[cfg(not(target_os = "android"))]
 pub use runner::run;
-#[cfg(all(feature = "desktop", not(target_os = "android")))]
+#[cfg(not(target_os = "android"))]
 pub use runner::run_with;
 #[cfg(feature = "desktop")]
-pub use window::{DesktopWindow, Launch, SavedFrame, Window, WindowId, WindowSize};
+pub use window::{DesktopWindow, SavedFrame, Window, WindowId, WindowSize};
 
 #[cfg(all(target_os = "android", feature = "mobile"))]
 pub use libmobile::android::AndroidApp;

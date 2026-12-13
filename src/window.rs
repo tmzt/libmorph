@@ -3,37 +3,15 @@
 //! 2026-12-06 amendment).
 //!
 //! The window is chosen when the app starts, with
-//! [`run_with`](crate::run_with) and a [`Launch`]: it has to exist before
-//! [`MorphApp::init`](crate::MorphApp::init) makes the app.
+//! [`run_with`](crate::run_with) and a [`Launch`](crate::Launch): it has
+//! to exist before [`MorphApp::init`](crate::MorphApp::init) makes the
+//! app.
 //! [`run`](crate::run) is `run_with` with [`Window::Emulated`].
 //! `--morph-window` overrides the choice for one run.
 //!
 //! A desktop window is made on macOS only. On Windows and Linux a
 //! [`Window::Desktop`] is read as [`Window::Emulated`], with a warning
 //! logged once; on Android and the web the choice does nothing.
-
-/// What [`run_with`](crate::run_with) starts the app with.
-#[derive(Clone, Copy, Debug, PartialEq)]
-#[non_exhaustive]
-pub struct Launch {
-    /// How the window is made.
-    pub window: Window,
-}
-
-impl Launch {
-    /// Start in `window`.
-    #[must_use]
-    pub const fn new(window: Window) -> Self {
-        Self { window }
-    }
-}
-
-impl Default for Launch {
-    /// The emulated device, as [`run`](crate::run) starts.
-    fn default() -> Self {
-        Self::new(Window::Emulated)
-    }
-}
 
 /// How the app's window is made on the desktop.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -38,19 +38,23 @@ struct Ready(Boot);
 ///
 /// Bad options, a failed GPU bring-up or a failed window or event loop.
 pub fn run<A: MorphApp>() -> Result<(), MorphError> {
-    start::<A>(None)
+    run_with::<A>(crate::Launch::default())
 }
 
-/// Run `A` until its window closes, in the window `launch` chooses (feature
-/// `desktop`): [`run`] is this with [`Window::Emulated`](crate::Window).
-/// `--morph-window` overrides the choice for one run.
+/// Run `A` until its window closes, started as `launch` says: its
+/// [`FramePacing`](crate::FramePacing) and, with feature `desktop`, its
+/// window. [`run`] is this with [`Launch::default`](crate::Launch).
+/// `--morph-window` overrides the window for one run.
 ///
 /// # Errors
 ///
 /// As [`run`].
-#[cfg(feature = "desktop")]
 pub fn run_with<A: MorphApp>(launch: crate::Launch) -> Result<(), MorphError> {
-    start::<A>(Some(launch.window))
+    #[cfg(feature = "desktop")]
+    let window = Some(launch.window);
+    #[cfg(not(feature = "desktop"))]
+    let window = None;
+    start::<A>(window, launch.frame_pacing)
 }
 
 /// The window the runner makes.
@@ -103,7 +107,10 @@ type WindowChoice = crate::Window;
 #[cfg(not(feature = "desktop"))]
 type WindowChoice = std::convert::Infallible;
 
-fn start<A: MorphApp>(app_window: Option<WindowChoice>) -> Result<(), MorphError> {
+fn start<A: MorphApp>(
+    app_window: Option<WindowChoice>,
+    frame_pacing: crate::FramePacing,
+) -> Result<(), MorphError> {
     #[cfg(not(target_arch = "wasm32"))]
     let launch = Startup::from_args(std::env::args())?;
     #[cfg(target_arch = "wasm32")]
@@ -135,6 +142,7 @@ fn start<A: MorphApp>(app_window: Option<WindowChoice>) -> Result<(), MorphError
     let mut handler = Handler::<A> {
         launch: Some(launch),
         mode,
+        frame_pacing,
         #[cfg(all(feature = "desktop", target_os = "macos"))]
         frame_file: frame_file::<A>(mode),
         proxy: event_loop.create_proxy(),
@@ -218,6 +226,8 @@ struct Handler<A> {
     /// Taken when the GPU comes up.
     launch: Option<Startup>,
     mode: Mode,
+    /// How frames are paced, from the app's `Launch`.
+    frame_pacing: crate::FramePacing,
     /// Where a desktop window's frame is kept, when the app asked.
     #[cfg(all(feature = "desktop", target_os = "macos"))]
     frame_file: Option<std::path::PathBuf>,
@@ -475,6 +485,8 @@ impl<A: MorphApp> Handler<A> {
             launch.args,
             crate::Audio::open(super::audio_setup::<A>()),
         );
+        ctx.frames.set_pacing(self.frame_pacing);
+        ctx.frames.set_period(refresh_period(&window));
         place(&mut ctx, &window, size, self.mode);
         #[cfg(all(feature = "desktop", target_os = "macos"))]
         {
@@ -574,6 +586,13 @@ impl<A: MorphApp> Handler<A> {
             (size.width, size.height)
         })
     }
+}
+
+/// The refresh period of the window's display, where winit reports its
+/// rate.
+fn refresh_period(window: &Window) -> Option<std::time::Duration> {
+    let millihertz = window.current_monitor()?.refresh_rate_millihertz()?;
+    (millihertz > 0).then(|| std::time::Duration::from_secs_f64(1000.0 / f64::from(millihertz)))
 }
 
 /// Bring the context's size-dependent values in line with the window.
@@ -759,10 +778,10 @@ impl<A: MorphApp> ApplicationHandler<Ready> for Handler<A> {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         #[cfg(target_os = "macos")]
         self.drain_pad();
-        #[cfg(not(target_arch = "wasm32"))]
         if let Some(shell) = &mut self.shell {
+            #[cfg(not(target_arch = "wasm32"))]
             shell.poll_disk(self.hidden);
-            shell.disk_events();
+            shell.pump();
         }
         self.poll_gpu(event_loop);
         self.check_exit(event_loop);
@@ -814,12 +833,10 @@ impl<A: MorphApp> Handler<A> {
             return;
         };
         let had_surface = shell.has_surface();
-        let gpu = shell.poll_gpu();
-        // The disk timer and a grade going stale wake the loop too.
-        let deadline = match (gpu, shell.disk_deadline(self.hidden)) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+        shell.poll_gpu();
+        // The disk timer, a grade going stale, the audio recovery and
+        // the memory sampler wake the loop too.
+        let deadline = shell.next_deadline(self.hidden);
         if !had_surface
             && shell.has_surface()
             && let Some(window) = &self.window
@@ -976,7 +993,7 @@ impl<A: MorphApp> Handler<A> {
                 {
                     shell.update_held = held;
                 }
-                if shell.frame() == FrameStatus::Lost {
+                if shell.frame(web_time::Instant::now()) == FrameStatus::Lost {
                     match shell.instance().create_surface(window.clone()) {
                         Ok(surface) => {
                             let size = window.inner_size();

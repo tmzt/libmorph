@@ -213,6 +213,21 @@ impl Recovery {
         self.due(now)
     }
 
+    /// When [`tick`](Self::tick) next has something to do: the stall
+    /// check of a running stream (one [`STALL`] after its counter last
+    /// moved), the first block awaited after a reopen, or the next
+    /// attempt. `None` while paused or failed.
+    pub fn next_deadline(&self) -> Option<Instant> {
+        match self.state {
+            AudioState::Running if self.stall => Some(self.seen_at + STALL),
+            AudioState::Recovering if self.waiting && self.stall => Some(self.seen_at + STALL),
+            // Restored at the next tick, without waiting for a block.
+            AudioState::Recovering if self.waiting => Some(self.seen_at),
+            AudioState::Recovering => self.retry_at,
+            _ => None,
+        }
+    }
+
     pub fn state(&self) -> AudioState {
         self.state
     }
@@ -358,6 +373,24 @@ mod tests {
         // Watched again from the block: blocks keep it running.
         assert_eq!(recovery.tick(t0 + ms(900), 2), Act::Nothing);
         assert_eq!(recovery.state(), AudioState::Running);
+    }
+
+    /// The loop's wait (plan 20261213_01): a running stream is checked one
+    /// STALL after its counter last moved, a failed reopen's next attempt
+    /// at its delay, and a paused stream not at all.
+    #[test]
+    fn the_next_deadline_follows_the_stall_check_and_the_attempts() {
+        let t0 = Instant::now();
+        let mut recovery = Recovery::opened(CAPTURE, t0, 0);
+        assert_eq!(recovery.next_deadline(), Some(t0 + STALL));
+        assert_eq!(recovery.tick(t0 + ms(400), 7), Act::Nothing);
+        assert_eq!(recovery.next_deadline(), Some(t0 + ms(400) + STALL));
+        recovery.paused();
+        assert_eq!(recovery.next_deadline(), None);
+
+        let mut recovery = failed_resume(t0);
+        recovery.reopened(t0, 0, Err("busy".into()));
+        assert_eq!(recovery.next_deadline(), Some(t0 + RETRY_DELAYS[1]));
     }
 
     #[test]

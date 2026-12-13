@@ -46,7 +46,6 @@ pub fn run_android<A: MorphApp>(app: AndroidApp) {
             intents: Vec::new(),
             #[cfg(feature = "mobile-media-request")]
             media: Vec::new(),
-            gpu_deadline: None,
             reported: None,
             secondary_press: false,
             cursor: crate::Cursor::Arrow,
@@ -87,9 +86,6 @@ struct Adapter<A> {
     /// killed while the camera was up), delivered right after `init`.
     #[cfg(feature = "mobile-media-request")]
     media: Vec<libmobile::media::MediaResponse>,
-    /// When the shell's release clock or restore retry next needs reading
-    /// (plan 20261111_03, decision 8), for `poll_timeout`.
-    gpu_deadline: Option<web_time::Instant>,
     /// The size and density `on_resize` last reported (plan 20261206_01,
     /// decision 1), so a report that changes neither is not repeated.
     reported: Option<((u32, u32), f32)>,
@@ -453,7 +449,7 @@ impl<A: MorphApp> Adapter<A> {
         let Some(shell) = &mut self.shell else {
             return;
         };
-        if !self.resumed || shell.frame() != FrameStatus::Lost {
+        if !self.resumed || shell.frame(web_time::Instant::now()) != FrameStatus::Lost {
             return;
         }
         if let Some(target) = SurfaceTarget::current(app) {
@@ -641,13 +637,16 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
     }
 
     fn tick(&mut self, app: &AndroidApp) {
-        // A change `check_disk_now` found in a hook outside a frame.
+        // The subsystems, every iteration (plan 20261213_01, decision 5);
+        // a change `check_disk_now` found in a hook outside a frame too.
         if let Some(shell) = &mut self.shell {
-            shell.disk_events();
+            shell.pump();
         }
         // A releasing app's device goes once it has been off screen for
         // `after`; a failed restore is tried again.
-        self.gpu_deadline = self.shell.as_mut().and_then(Shell::poll_gpu);
+        if let Some(shell) = &mut self.shell {
+            shell.poll_gpu();
+        }
         self.check_exit(app);
     }
 
@@ -670,14 +669,10 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
         // Otherwise wake for the release clock if it is due sooner.
         // And for a disk grade going stale (`Unknown` after twice the
         // watch's interval without a reading, as while paused).
-        let disk = self
+        let deadline = self
             .shell
             .as_ref()
-            .and_then(|shell| shell.disk_deadline(false));
-        let deadline = match (self.gpu_deadline, disk) {
-            (Some(a), Some(b)) => Some(a.min(b)),
-            (a, b) => a.or(b),
-        };
+            .and_then(|shell| shell.next_deadline(false));
         let until = deadline.map(|at| at.saturating_duration_since(now));
         let wait = until.map_or(DEFAULT_POLL_TIMEOUT, |until| {
             until.min(DEFAULT_POLL_TIMEOUT)

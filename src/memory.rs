@@ -218,8 +218,8 @@ impl MemorySample {
 }
 
 /// The timer and frame count behind memory samples, kept by the context
-/// and driven by the runner: `tick` once per iteration before `update`,
-/// `suspend` and `resume` with the app's own.
+/// and driven by the runner: `tick` once per loop iteration, `frame` once
+/// per frame run, `suspend` and `resume` with the app's own.
 #[derive(Debug, Default)]
 pub(crate) struct Sampler {
     pub(crate) every: Option<std::time::Duration>,
@@ -236,10 +236,22 @@ impl Sampler {
         self.next = None;
     }
 
-    /// One iteration at `now`: counts the frame, and whether a timed
-    /// sample is due.
-    pub(crate) fn tick(&mut self, now: web_time::Instant) -> bool {
+    /// One frame was run.
+    pub(crate) fn frame(&mut self) {
         self.frames += 1;
+    }
+
+    /// When the next timed sample is due, for the loop's wait: `None`
+    /// while off, suspended, or before the first tick starts the timer.
+    pub(crate) fn next_deadline(&self) -> Option<web_time::Instant> {
+        if self.every.is_none() || self.suspended {
+            return None;
+        }
+        self.next
+    }
+
+    /// One loop iteration at `now`: whether a timed sample is due.
+    pub(crate) fn tick(&mut self, now: web_time::Instant) -> bool {
         let Some(every) = self.every else {
             return false;
         };
@@ -371,25 +383,40 @@ mod tests {
         assert!(!off.tick(s(0)) && !off.tick(s(600)));
         assert!(!off.suspend() && !off.resume(), "off: no lifecycle samples");
 
+        // A frame run in each iteration, as before frames on request.
+        let tick = |m: &mut Sampler, now| {
+            m.frame();
+            m.tick(now)
+        };
         let mut m = Sampler::default();
         m.set(Some(Duration::from_secs(60)));
-        assert!(!m.tick(s(0)), "the first tick starts the timer");
-        assert!(!m.tick(s(59)));
-        assert!(m.tick(s(60)));
+        assert_eq!(m.next_deadline(), None, "not started");
+        assert!(!tick(&mut m, s(0)), "the first tick starts the timer");
+        assert_eq!(m.next_deadline(), Some(s(60)));
+        assert!(!tick(&mut m, s(59)));
+        assert!(tick(&mut m, s(60)));
         assert_eq!(m.take_frames(), 3);
-        assert!(!m.tick(s(61)));
+        assert!(!tick(&mut m, s(61)));
         // An on-demand sample between two timed ones resets the count.
         assert_eq!(m.take_frames(), 1);
-        assert!(!m.tick(s(119)));
-        assert!(m.tick(s(120)));
+        assert!(!tick(&mut m, s(119)));
+        assert!(tick(&mut m, s(120)));
         assert_eq!(m.take_frames(), 2);
 
         assert!(m.suspend(), "a suspend sample");
-        assert!(!m.tick(s(200)) && !m.tick(s(400)), "none while suspended");
+        assert_eq!(m.next_deadline(), None, "no wake while suspended");
+        assert!(
+            !tick(&mut m, s(200)) && !tick(&mut m, s(400)),
+            "none while suspended"
+        );
         assert!(m.resume(), "a resume sample");
-        assert!(!m.tick(s(500)), "the timer starts again");
-        assert!(!m.tick(s(559)));
-        assert!(m.tick(s(560)));
+        assert!(!tick(&mut m, s(500)), "the timer starts again");
+        assert!(!tick(&mut m, s(559)));
+        assert!(tick(&mut m, s(560)));
+        let _ = m.take_frames();
+        // Iterations without a frame are not counted.
+        assert!(!m.tick(s(561)));
+        assert_eq!(m.take_frames(), 0);
     }
 
     #[test]

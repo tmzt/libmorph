@@ -6,6 +6,7 @@ use std::time::Duration;
 use web_time::Instant;
 
 use crate::context::Target;
+use crate::frames::FrameReason;
 use crate::gpu::WgpuConfig;
 use crate::log_once::log_once;
 use crate::{Frame, MorphApp, MorphContext, MorphError, Owned, RenderStatus, Touch};
@@ -89,8 +90,9 @@ pub(crate) struct Shell<A> {
     pub ctx: MorphContext,
     pub app: A,
     lifecycle: Lifecycle,
-    last_frame: Instant,
-    /// Scripted runs: the `dt` every frame gets, instead of the clock.
+    /// Scripted runs: the `dt` every frame gets, instead of the clock. They
+    /// also pump the subsystems inside each frame, as every frame did
+    /// before frames on request, so their goldens stay as they were.
     fixed_dt: Option<Duration>,
     /// Scripted runs: the time, advanced by `dt` each frame (and each frame
     /// that passes while suspended), so a release's `after` is counted in
@@ -153,6 +155,8 @@ impl<A: MorphApp> Shell<A> {
         // needs from `OWNS` is read once, here, before `init`.
         ctx.owns_frame = A::OWNS.contains(Owned::FRAME);
         ctx.disk.watch = A::DISK_WATCH;
+        // The first frame, after `init`.
+        ctx.frames.request(FrameReason::Surface);
         let mut app = A::init(&mut ctx);
         if ctx.audio.capture_format().is_some() {
             app.on_capture_ready(&mut ctx);
@@ -164,7 +168,6 @@ impl<A: MorphApp> Shell<A> {
             ctx,
             app,
             lifecycle: Lifecycle::default(),
-            last_frame: Instant::now(),
             fixed_dt,
             script_now: fixed_dt.map(|_| Instant::now()),
             off_since: None,
@@ -401,9 +404,12 @@ impl<A: MorphApp> Shell<A> {
     fn install(&mut self, target: Target, restored: bool) {
         self.ctx.target = Some(target);
         self.off_since = None;
-        // Frame time does not accumulate across a suspension.
-        self.last_frame = Instant::now();
+        // Frame time does not accumulate across a suspension: the next
+        // `dt` is capped, as after any wait.
+        self.ctx.frames.break_chain();
+        self.ctx.frames.request(FrameReason::Surface);
         if restored {
+            self.ctx.frames.request(FrameReason::Restored);
             self.app.on_gpu(&mut self.ctx, &GpuEvent::Restored);
             self.gpu_report("restore");
         }
@@ -525,6 +531,35 @@ impl<A: MorphApp> Shell<A> {
             }
         }
         self.retry.at
+    }
+
+    /// When [`poll_gpu`](Self::poll_gpu) next has something to do, without
+    /// doing it: the release of a releasing app off screen, or a failed
+    /// restore's next try.
+    pub fn gpu_deadline(&self) -> Option<Instant> {
+        let after = Self::release_after()?;
+        if self.has_device() {
+            return self.off_since.map(|since| since + after);
+        }
+        self.pending.as_ref().and(self.retry.at)
+    }
+
+    /// The earliest moment the loop must wake for (plan 20261213_01,
+    /// decision 5): the GPU release clock and restore retry, the disk
+    /// timer and stale grade, the audio recovery's next attempt and stall
+    /// check, the memory sampler's next sample, and the frame schedule's
+    /// next requested time.
+    pub fn next_deadline(&self, hidden: bool) -> Option<Instant> {
+        [
+            self.gpu_deadline(),
+            self.disk_deadline(hidden),
+            self.ctx.audio.next_deadline(),
+            self.ctx.memory_sampler.next_deadline(),
+            self.ctx.frames.deadline(),
+        ]
+        .into_iter()
+        .flatten()
+        .min()
     }
 
     /// Memory pressure: a releasing app off screen gives its device back at
@@ -686,6 +721,7 @@ impl<A: MorphApp> Shell<A> {
         if matches!(self.ctx.target, Some(Target::Offscreen(_))) {
             self.ctx.surface_size = size;
             self.ctx.target = offscreen_texture(&self.ctx).map(Target::Offscreen);
+            self.ctx.frames.request(FrameReason::Resize);
             return;
         }
         let (Some(Target::Surface(surface, config)), Some(opened)) =
@@ -696,6 +732,7 @@ impl<A: MorphApp> Shell<A> {
         (config.width, config.height) = size;
         surface.configure(&opened.gpu.device, config);
         self.ctx.surface_size = (config.width, config.height);
+        self.ctx.frames.request(FrameReason::Resize);
     }
 
     /// Deliver the camera's waiting answers to `on_camera`, oldest first.
@@ -848,33 +885,55 @@ impl<A: MorphApp> Shell<A> {
         }
     }
 
-    /// One iteration: the subsystem pumps and `update`, then either
-    /// libmorph's frame or the app's.
+    /// Every iteration of the runner's loop, frame or not (plan
+    /// 20261213_01, decision 5): the memory sampler, then the audio, camera,
+    /// media and disk events, each to its hook. An app whose display
+    /// changes in one of those hooks requests a frame there.
+    pub fn pump(&mut self) {
+        let now = self.now();
+        if self.ctx.memory_sampler.tick(now) {
+            self.ctx.memory_sample("timer");
+        }
+        self.audio_events();
+        self.camera_events();
+        self.media_events();
+        self.disk_events();
+    }
+
+    /// The platform's redraw, for a frame expected on screen at `target`:
+    /// `update` and then either libmorph's frame or the app's. Only a due
+    /// frame is run; what it served is logged.
     ///
     /// `A` is monomorphized, so the branch folds at compile time and a
     /// managed app is compiled to the managed path alone.
-    pub fn frame(&mut self) -> FrameStatus {
+    pub fn frame(&mut self, target: Instant) -> FrameStatus {
         self.tick_script_clock();
-        // No frames without a device (decision 4).
-        if !self.has_device() {
+        // No frames without a device (decision 4), nor without a target.
+        // What is pending stays pending for the next surface.
+        if !self.has_device() || self.ctx.target.is_none() {
             return FrameStatus::Skipped;
         }
-        if A::OWNS.contains(Owned::FRAME) {
-            self.app_frame()
+        let served = self.ctx.frames.begin_frame(target);
+        let (status, reached) = if A::OWNS.contains(Owned::FRAME) {
+            (self.app_frame(), true)
         } else {
             self.managed_frame()
+        };
+        if reached {
+            self.ctx.frames.end_frame();
+            self.ctx.memory_sampler.frame();
+        } else {
+            // No surface image to draw into: the frame is asked for again.
+            self.ctx.frames.abort_frame(served);
         }
+        status
     }
 
-    /// `Owned::FRAME`: the pumps and `update` as always, then
-    /// `construct_frame` in place of libmorph's acquire, `render`, overlay
-    /// and present.
+    /// `Owned::FRAME`: `update` as always, then `construct_frame` in place
+    /// of libmorph's acquire, `render`, overlay and present.
     fn app_frame(&mut self) -> FrameStatus {
-        if self.ctx.target.is_none() {
-            return FrameStatus::Skipped;
-        }
-        self.pump_and_update();
-        // Cleared each iteration: dropping a frame rather than presenting
+        self.update();
+        // Cleared each frame: dropping a frame rather than presenting
         // it is how the app skips, and must cost it nothing next time.
         self.ctx.frame_held = false;
         self.ctx.frame_presented = false;
@@ -902,10 +961,11 @@ impl<A: MorphApp> Shell<A> {
     }
 
     /// Update, then render and present if the surface hands out a texture
-    /// and the app says the frame needs presenting.
-    fn managed_frame(&mut self) -> FrameStatus {
+    /// and the app says the frame needs presenting. The flag is whether
+    /// the app was reached (`update` and `render` ran).
+    fn managed_frame(&mut self) -> (FrameStatus, bool) {
         let surface = match &self.ctx.target {
-            None => return FrameStatus::Skipped,
+            None => return (FrameStatus::Skipped, false),
             Some(Target::Surface(surface, _)) => surface,
             #[cfg(script_runner)]
             Some(Target::Offscreen(texture)) => {
@@ -915,29 +975,30 @@ impl<A: MorphApp> Shell<A> {
                 // is what a device's surface does; a texture nothing has
                 // written reads black, since wgpu zero-initializes it on
                 // first read.
-                return match self.draw(&view) {
+                let status = match self.draw(&view) {
                     RenderStatus::Drawn => FrameStatus::Presented,
                     RenderStatus::Skipped => FrameStatus::Skipped,
                 };
+                return (status, true);
             }
         };
         let texture = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) => Ok(texture),
             wgpu::CurrentSurfaceTexture::Suboptimal(texture) => Err(texture),
             wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return FrameStatus::Skipped;
+                return (FrameStatus::Skipped, false);
             }
             wgpu::CurrentSurfaceTexture::Outdated => {
                 self.ctx.reconfigure();
-                return FrameStatus::Skipped;
+                return (FrameStatus::Skipped, false);
             }
             wgpu::CurrentSurfaceTexture::Lost => {
                 self.ctx.target = None;
-                return FrameStatus::Lost;
+                return (FrameStatus::Lost, false);
             }
             wgpu::CurrentSurfaceTexture::Validation => {
                 log::error!("libmorph: validation error acquiring the surface texture");
-                return FrameStatus::Skipped;
+                return (FrameStatus::Skipped, false);
             }
         };
         let suboptimal = texture.is_err();
@@ -956,7 +1017,7 @@ impl<A: MorphApp> Shell<A> {
             if suboptimal {
                 self.ctx.reconfigure();
             }
-            return FrameStatus::Skipped;
+            return (FrameStatus::Skipped, true);
         }
         // A frame is only drawn with a device.
         if let Some(opened) = &self.ctx.device {
@@ -965,33 +1026,27 @@ impl<A: MorphApp> Shell<A> {
         if suboptimal {
             self.ctx.reconfigure();
         }
-        FrameStatus::Presented
+        (FrameStatus::Presented, true)
     }
 
-    /// The per-iteration work that is libmorph's under either setting: the
-    /// subsystem pumps, then `update`. Taking the frame cannot silence a
-    /// subsystem libmorph still drives.
-    fn pump_and_update(&mut self) {
-        let now = self.now();
-        if self.ctx.memory_sampler.tick(now) {
-            self.ctx.memory_sample("timer");
+    /// `update`, once per due frame, with `dt` between this frame's target
+    /// and the last one's (capped after a wait; decision 7 and its
+    /// amendment). Scripted runs pump first, inside the frame, and keep
+    /// their fixed `dt`.
+    fn update(&mut self) {
+        if self.fixed_dt.is_some() {
+            self.pump();
         }
-        self.audio_events();
-        self.camera_events();
-        self.media_events();
-        self.disk_events();
         if std::mem::take(&mut self.update_held) {
             return;
         }
-        let now = Instant::now();
-        let dt = self.fixed_dt.unwrap_or(now - self.last_frame);
-        self.last_frame = now;
+        let dt = self.fixed_dt.unwrap_or_else(|| self.ctx.frames.dt());
         self.app.update(&mut self.ctx, dt);
     }
 
     /// `update`, `render` and, if the app drew, the overlay into `view`.
     fn draw(&mut self, view: &wgpu::TextureView) -> RenderStatus {
-        self.pump_and_update();
+        self.update();
         let frame = Frame {
             view,
             format: self.ctx.surface_format,
@@ -1021,6 +1076,15 @@ impl<A: MorphApp> Shell<A> {
             self.tick_script_clock();
             self.poll_gpu();
         }
+    }
+
+    /// A scripted frame: run whether or not one was requested (the script
+    /// is the clock; decision 8), with the script's time as its target.
+    pub fn scripted_frame(&mut self) -> FrameStatus {
+        let target = self
+            .script_now
+            .map_or_else(Instant::now, |now| self.fixed_dt.map_or(now, |dt| now + dt));
+        self.frame(target)
     }
 
     /// The offscreen format: RGBA so readback needs no channel swap, sRGB
@@ -1115,6 +1179,75 @@ mod tests {
         assert!(retry.due(start + Duration::from_secs(4)));
         retry.clear();
         assert!(!retry.due(start + Duration::from_secs(60)));
+    }
+
+    /// Decision 5: the subsystems are pumped every iteration, frame or not.
+    /// Scripted runs keep their audio silent, with no stream to lose, so
+    /// the event is a media answer, delivered to `on_media` by `pump` with
+    /// no frame run.
+    #[cfg(script_runner)]
+    #[test]
+    fn pump_delivers_an_event_with_no_frame_run() {
+        use crate::media::{MediaRequest, MediaResponse, ScriptAnswer};
+        use crate::{Frame, MorphApp, MorphContext, RenderStatus};
+
+        struct Counting {
+            frames: u32,
+            answers: u32,
+        }
+
+        impl MorphApp for Counting {
+            fn init(ctx: &mut MorphContext) -> Self {
+                ctx.media_request(&MediaRequest::default());
+                Self {
+                    frames: 0,
+                    answers: 0,
+                }
+            }
+
+            fn update(&mut self, _ctx: &mut MorphContext, _dt: Duration) {
+                self.frames += 1;
+            }
+
+            fn on_media(&mut self, _ctx: &mut MorphContext, _response: &MediaResponse) {
+                self.answers += 1;
+            }
+
+            fn render(&mut self, _ctx: &mut MorphContext, _frame: &Frame<'_>) -> RenderStatus {
+                RenderStatus::Drawn
+            }
+        }
+
+        let request = crate::gpu::DeviceRequest {
+            force_fallback_adapter: false,
+            pipeline_cache: false,
+        };
+        let gpu = pollster::block_on(async {
+            let instance = crate::gpu::instance(None).await;
+            crate::gpu::bring_up(
+                instance,
+                None,
+                request,
+                Counting::limits,
+                Counting::MEMORY_HINTS,
+            )
+            .await
+        });
+        let Ok(gpu) = gpu else {
+            eprintln!("skipped: no GPU");
+            return;
+        };
+        let spec = libdevice::DEFAULT_DEVICE;
+        let mut ctx = MorphContext::new(gpu, spec, Vec::new(), crate::Audio::silent());
+        ctx.scripted = true;
+        ctx.media.scripted();
+        let mut shell =
+            super::Shell::<Counting>::start_offscreen(ctx, (64, 64), Duration::from_millis(16));
+        shell.ctx.media.script_answer(ScriptAnswer::Cancel, None);
+        shell.pump();
+        assert_eq!(shell.app.answers, 1, "delivered by the pump");
+        assert_eq!(shell.app.frames, 0, "with no frame run");
+        shell.shutdown();
     }
 
     #[test]

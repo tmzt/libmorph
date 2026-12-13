@@ -84,6 +84,13 @@ pub(crate) fn run<A: MorphApp>(
     // Whatever happens, the app is shut down (one `on_suspend`) before the
     // result is reported.
     let played = play(&mut shell, script, &dir, &mut manifest);
+    // Frames run whether or not they were requested (the script is the
+    // clock); the requests are counted, so a script shows that an idle
+    // screen asks for none (plan 20261213_01, decision 8).
+    println!(
+        "libmorph: frames requested: {}",
+        shell.ctx.frames.app_requests()
+    );
     shell.shutdown();
     played?;
 
@@ -115,7 +122,7 @@ fn play<A: MorphApp>(
             Action::Frames(n) if shell.suspended() => shell.idle_frames(n),
             Action::Frames(n) => {
                 for _ in 0..n {
-                    shell.frame();
+                    shell.scripted_frame();
                     shell.poll_gpu();
                     if shell.exit_requested() {
                         break;

@@ -319,6 +319,10 @@ mod stub {
 
         pub(crate) fn poll(&self, _now: web_time::Instant) {}
 
+        pub(crate) fn next_deadline(&self) -> Option<web_time::Instant> {
+            None
+        }
+
         pub(crate) fn take_events(&self) -> Vec<AudioEvent> {
             Vec::new()
         }
@@ -440,6 +444,8 @@ mod output {
             };
             if code != LOST_NONE {
                 lost.store(code, Ordering::Relaxed);
+                // The main loop may be waiting: it handles the loss now.
+                crate::frames::wake_loop();
             }
         }
     }
@@ -974,6 +980,26 @@ mod output {
                     self.reopen(stream, now);
                 }
             }
+        }
+
+        /// When [`poll`](Self::poll) next has something to check, for the
+        /// loop's wait: the earliest recovery attempt due or stall check of
+        /// an open stream (plan 20261213_01, section 4.2). A loss reported
+        /// by an error callback wakes the loop by itself.
+        pub(crate) fn next_deadline(&self) -> Option<Instant> {
+            [AudioStream::Output, AudioStream::Capture]
+                .into_iter()
+                .filter(|stream| {
+                    !(*stream == AudioStream::Capture && self.capture_released.get())
+                        && self.blocks(*stream).is_some()
+                })
+                .filter_map(|stream| {
+                    self.recovery(stream)
+                        .borrow()
+                        .as_ref()
+                        .and_then(Recovery::next_deadline)
+                })
+                .min()
         }
 
         /// What the recoveries have to tell the app, output's first.

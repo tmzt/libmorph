@@ -1,0 +1,582 @@
+//! **Frames on request** (plan `docs/design/20261213_01_FRAMES_ON_REQUEST_PLAN.md`).
+//!
+//! A frame is run when one is due: when the app asked for one
+//! ([`MorphContext::request_frame`](crate::MorphContext::request_frame),
+//! [`request_frame_at`](crate::MorphContext::request_frame_at), a
+//! [`FrameRequester`]), when libmorph did for an event the app cannot know
+//! about (a new surface, a resize, a resume...), or, under
+//! [`FramePacing::Continuous`], after every frame. The runner turns a
+//! pending request into the platform's redraw (winit's
+//! `Window::request_redraw`, libmobile's `request_redraw`) and otherwise
+//! waits, waking for the earliest deadline.
+//!
+//! A requested time is a deadline met on its vsync: each frame has a
+//! *target*, when it is expected on screen, and `request_frame_at(t)` is
+//! served by the first frame whose target is at or after `t`. To catch that
+//! frame, the loop wakes one refresh period before `t` and asks for the
+//! redraw then.
+
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use web_time::Instant;
+
+/// How frames are paced: chosen once, on the [`Launch`](crate::Launch) the
+/// app is started with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum FramePacing {
+    /// A frame every vsync, as libmorph 0.13 drew: libmorph requests the
+    /// next frame after each one. The default.
+    #[default]
+    Continuous,
+    /// A frame only when the app or libmorph requests one.
+    OnRequest,
+}
+
+/// Why a frame was asked for, for the `Skipped` log and the debug log.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum FrameReason {
+    /// `request_frame`.
+    App,
+    /// A `request_frame_at` time this frame's target reached.
+    AppAt,
+    /// A [`FrameRequester`], from another thread.
+    Requester,
+    Surface,
+    Resize,
+    Shown,
+    Resume,
+    Scale,
+    Appearance,
+    Insets,
+    RedrawNeeded,
+    Overlay,
+    Restored,
+    Rebuilt,
+    /// [`FramePacing::Continuous`]: the frame before asked for this one.
+    Continuous,
+}
+
+impl FrameReason {
+    const ALL: [Self; 15] = [
+        Self::App,
+        Self::AppAt,
+        Self::Requester,
+        Self::Surface,
+        Self::Resize,
+        Self::Shown,
+        Self::Resume,
+        Self::Scale,
+        Self::Appearance,
+        Self::Insets,
+        Self::RedrawNeeded,
+        Self::Overlay,
+        Self::Restored,
+        Self::Rebuilt,
+        Self::Continuous,
+    ];
+
+    const fn bit(self) -> u16 {
+        1 << self as u16
+    }
+
+    /// The name the logs use.
+    pub(crate) const fn name(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::AppAt => "app-at",
+            Self::Requester => "requester",
+            Self::Surface => "surface",
+            Self::Resize => "resize",
+            Self::Shown => "shown",
+            Self::Resume => "resume",
+            Self::Scale => "scale",
+            Self::Appearance => "appearance",
+            Self::Insets => "insets",
+            Self::RedrawNeeded => "redraw-needed",
+            Self::Overlay => "overlay",
+            Self::Restored => "restored",
+            Self::Rebuilt => "rebuilt",
+            Self::Continuous => "continuous",
+        }
+    }
+
+    /// Whether the app asked, rather than libmorph.
+    const fn by_app(self) -> bool {
+        matches!(self, Self::App | Self::AppAt | Self::Requester)
+    }
+}
+
+/// A set of [`FrameReason`]s.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct FrameReasons(u16);
+
+impl FrameReasons {
+    pub(crate) const fn contains(self, reason: FrameReason) -> bool {
+        self.0 & reason.bit() != 0
+    }
+
+    pub(crate) const fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub(crate) fn insert(&mut self, reason: FrameReason) {
+        self.0 |= reason.bit();
+    }
+
+    pub(crate) fn extend(&mut self, other: Self) {
+        self.0 |= other.0;
+    }
+
+    pub(crate) fn iter(self) -> impl Iterator<Item = FrameReason> {
+        FrameReason::ALL
+            .into_iter()
+            .filter(move |reason| self.contains(*reason))
+    }
+}
+
+impl std::fmt::Display for FrameReasons {
+    /// Comma-separated names, or `none`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.is_empty() {
+            return f.write_str("none");
+        }
+        for (i, reason) in self.iter().enumerate() {
+            if i > 0 {
+                f.write_str(",")?;
+            }
+            f.write_str(reason.name())?;
+        }
+        Ok(())
+    }
+}
+
+/// The refresh period assumed where the platform gives none, for `dt`'s cap.
+pub(crate) const DEFAULT_PERIOD: Duration = Duration::from_nanos(16_666_667);
+
+type Waker = Arc<dyn Fn() + Send + Sync>;
+
+/// The runner's way to wake its loop from another thread: winit's proxy,
+/// libmobile's `request_redraw`. One per process, since there is one loop.
+static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
+
+/// Wake the loop if it is waiting, from any thread: a cpal error
+/// callback, a [`FrameRequester`]. Nothing without a runner (scripted
+/// runs, tests).
+pub(crate) fn wake_loop() {
+    let waker = WAKER.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if let Some(waker) = waker {
+        waker();
+    }
+}
+
+/// A handle for asking for a frame from another thread: a worker
+/// finishing, a network reply. From
+/// [`MorphContext::frame_requester`](crate::MorphContext::frame_requester).
+///
+/// `Send + Sync + Clone`. Dropping it does nothing.
+#[derive(Clone, Debug)]
+pub struct FrameRequester {
+    shared: Arc<Shared>,
+}
+
+impl FrameRequester {
+    /// Ask for a frame, as [`MorphContext::request_frame`](crate::MorphContext::request_frame)
+    /// does on the main thread; wakes the loop if it is waiting.
+    pub fn request_frame(&self) {
+        self.shared.requested.store(true, Ordering::SeqCst);
+        wake_loop();
+    }
+}
+
+/// What a [`FrameRequester`] shares with its schedule.
+#[derive(Debug, Default)]
+struct Shared {
+    requested: AtomicBool,
+}
+
+/// The pending requests and the frame's timing, held by the context.
+#[derive(Debug)]
+pub(crate) struct FrameSchedule {
+    pacing: FramePacing,
+    /// Pending, a bit per [`FrameReason`].
+    reasons: FrameReasons,
+    /// The earliest pending `request_frame_at`.
+    at: Option<Instant>,
+    /// The runner asked the platform for a redraw for what is pending; its
+    /// redraw wakes the loop, so `at` is not a deadline meanwhile.
+    asked: bool,
+    /// A frame is running (between `begin_frame` and `end_frame`).
+    in_frame: bool,
+    /// The frame now running asked for the next one.
+    chained: bool,
+    /// The last frame asked for the next one: its `dt` is not capped.
+    last_chained: bool,
+    /// The display's refresh period, where the platform gives one.
+    period: Option<Duration>,
+    /// The running (or last) frame's target, and its `dt`.
+    target: Option<Instant>,
+    dt: Duration,
+    shared: Arc<Shared>,
+    /// Requests the app made (`request_frame`, `request_frame_at`, a
+    /// requester), for a scripted run's log.
+    app_requests: Arc<AtomicU64>,
+}
+
+impl Default for FrameSchedule {
+    fn default() -> Self {
+        Self::new(FramePacing::default())
+    }
+}
+
+impl FrameSchedule {
+    pub(crate) fn new(pacing: FramePacing) -> Self {
+        Self {
+            pacing,
+            reasons: FrameReasons::default(),
+            at: None,
+            asked: false,
+            in_frame: false,
+            chained: false,
+            last_chained: false,
+            period: None,
+            target: None,
+            dt: Duration::ZERO,
+            shared: Arc::default(),
+            app_requests: Arc::default(),
+        }
+    }
+
+    #[allow(dead_code)] // Until the runners schedule frames (steps 3 and 4).
+    pub(crate) fn set_pacing(&mut self, pacing: FramePacing) {
+        self.pacing = pacing;
+    }
+
+    #[allow(dead_code)] // Until the runners schedule frames (steps 3 and 4).
+    /// The display's refresh period, where the platform reports one.
+    pub(crate) fn set_period(&mut self, period: Option<Duration>) {
+        self.period = period.filter(|period| !period.is_zero());
+    }
+
+    /// Ask for a frame. Made while a frame runs, it is for the next one.
+    pub(crate) fn request(&mut self, why: FrameReason) {
+        self.reasons.insert(why);
+        if why.by_app() {
+            self.app_requests.fetch_add(1, Ordering::Relaxed);
+        }
+        if self.in_frame {
+            self.chained = true;
+        }
+    }
+
+    /// Ask for the first frame whose target is at or after `at`. The
+    /// earliest pending time wins.
+    pub(crate) fn request_at(&mut self, at: Instant) {
+        self.app_requests.fetch_add(1, Ordering::Relaxed);
+        self.at = Some(self.at.map_or(at, |pending| pending.min(at)));
+    }
+
+    pub(crate) fn requester(&self) -> FrameRequester {
+        FrameRequester {
+            shared: self.shared.clone(),
+        }
+    }
+
+    #[allow(dead_code)] // Until the runners schedule frames (steps 3 and 4).
+    /// The requests the app has made in this run.
+    pub(crate) fn app_requests(&self) -> u64 {
+        self.app_requests.load(Ordering::Relaxed)
+    }
+
+    /// A requester's request becomes a pending one.
+    fn take_requester(&mut self) {
+        if self.shared.requested.swap(false, Ordering::SeqCst) {
+            self.request(FrameReason::Requester);
+        }
+    }
+
+    #[allow(dead_code)] // Until the runners schedule frames (steps 3 and 4).
+    /// The pending `at` is within reach of a frame asked for at `now`: one
+    /// refresh period before it, or at it where the period is unknown.
+    fn at_due(&self, now: Instant) -> bool {
+        self.at.is_some_and(|at| {
+            let wake = self
+                .period
+                .map_or(at, |period| at.checked_sub(period).unwrap_or(at));
+            now >= wake
+        })
+    }
+
+    #[allow(dead_code)] // Until the runners schedule frames (steps 3 and 4).
+    /// At an iteration: `true` when a request is pending (or a requested
+    /// time is within one period) and the runner must ask the platform
+    /// for a redraw. Asking again while one is outstanding is harmless.
+    pub(crate) fn poll(&mut self, now: Instant) -> bool {
+        self.take_requester();
+        let wanted = !self.reasons.is_empty() || self.at_due(now);
+        self.asked = wanted;
+        wanted
+    }
+
+    #[allow(dead_code)] // Until the runners schedule frames (steps 3 and 4).
+    /// Whether a request is pending, without asking.
+    pub(crate) fn pending(&self) -> bool {
+        !self.reasons.is_empty() || self.shared.requested.load(Ordering::SeqCst)
+    }
+
+    /// The deadline the loop must wake for: one period before the pending
+    /// `at` (at it where the period is unknown), unless a redraw has been
+    /// asked for already, which wakes the loop by itself.
+    pub(crate) fn deadline(&self) -> Option<Instant> {
+        if self.asked {
+            return None;
+        }
+        let at = self.at?;
+        Some(
+            self.period
+                .and_then(|period| at.checked_sub(period))
+                .unwrap_or(at),
+        )
+    }
+
+    /// The platform's redraw came, for a frame expected on screen at
+    /// `target`: the reasons it serves (cleared). A pending `at` is served
+    /// only if `target` is at or after it. A redraw nothing asked for (a
+    /// desktop expose) is still drawn, with reason `Shown`.
+    pub(crate) fn begin_frame(&mut self, target: Instant) -> FrameReasons {
+        self.take_requester();
+        let mut served = std::mem::take(&mut self.reasons);
+        if self.at.is_some_and(|at| target >= at) {
+            self.at = None;
+            served.insert(FrameReason::AppAt);
+        }
+        if served.is_empty() {
+            served.insert(FrameReason::Shown);
+        }
+        let step = self.target.map_or(Duration::ZERO, |last| {
+            target.saturating_duration_since(last)
+        });
+        self.dt = if self.last_chained {
+            step
+        } else {
+            step.min(self.period.unwrap_or(DEFAULT_PERIOD))
+        };
+        self.target = Some(target);
+        self.asked = false;
+        self.in_frame = true;
+        self.chained = false;
+        served
+    }
+
+    /// The frame did not reach the app (no surface image to draw into):
+    /// what it would have served is pending again.
+    pub(crate) fn abort_frame(&mut self, served: FrameReasons) {
+        let mut served = served;
+        if served.contains(FrameReason::AppAt) {
+            // The time it served has passed: a plain request now.
+            served = FrameReasons(served.0 & !FrameReason::AppAt.bit());
+            served.insert(FrameReason::App);
+        }
+        self.reasons.extend(served);
+        self.in_frame = false;
+    }
+
+    /// After `render`: under `Continuous`, the next frame is requested.
+    /// Returns whether this frame asked for a following one, for `dt`.
+    pub(crate) fn end_frame(&mut self) -> bool {
+        if self.pacing == FramePacing::Continuous {
+            self.request(FrameReason::Continuous);
+        }
+        self.in_frame = false;
+        self.last_chained = self.chained;
+        self.chained
+    }
+
+    /// The next frame's `dt` is capped, as after an idle wait: the app was
+    /// away (a suspension), whatever the last frame asked.
+    pub(crate) fn break_chain(&mut self) {
+        self.last_chained = false;
+    }
+
+    /// The running (or last) frame's target; `None` before the first.
+    pub(crate) fn target(&self) -> Option<Instant> {
+        self.target
+    }
+
+    /// The running frame's `dt`: the time between this frame's target and
+    /// the last one's, capped at one period when the last frame did not
+    /// ask for this one.
+    pub(crate) fn dt(&self) -> Duration {
+        self.dt
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ms(n: u64) -> Duration {
+        Duration::from_millis(n)
+    }
+
+    #[test]
+    fn requests_coalesce_into_one_frame() {
+        let t0 = Instant::now();
+        let mut s = FrameSchedule::new(FramePacing::OnRequest);
+        assert!(!s.poll(t0), "nothing pending");
+        s.request(FrameReason::App);
+        s.request(FrameReason::Resize);
+        s.request(FrameReason::App);
+        assert!(s.poll(t0));
+        let served = s.begin_frame(t0 + ms(16));
+        assert!(served.contains(FrameReason::App) && served.contains(FrameReason::Resize));
+        assert_eq!(served.to_string(), "app,resize");
+        assert!(!s.end_frame(), "the frame asked for nothing");
+        assert!(!s.poll(t0 + ms(20)), "one frame served them all");
+    }
+
+    #[test]
+    fn a_requested_time_becomes_a_request_only_within_reach() {
+        let t0 = Instant::now();
+        let mut s = FrameSchedule::new(FramePacing::OnRequest);
+        s.request_at(t0 + ms(100));
+        assert!(!s.poll(t0 + ms(50)));
+        assert_eq!(s.deadline(), Some(t0 + ms(100)), "no period: wake at it");
+        assert!(!s.poll(t0 + ms(99)));
+        assert!(s.poll(t0 + ms(100)));
+        assert_eq!(s.deadline(), None, "the redraw asked for wakes the loop");
+        let served = s.begin_frame(t0 + ms(101));
+        assert_eq!(served.to_string(), "app-at");
+        s.end_frame();
+        assert!(!s.poll(t0 + ms(200)));
+    }
+
+    #[test]
+    fn a_wake_is_scheduled_one_period_early() {
+        let t0 = Instant::now();
+        let mut s = FrameSchedule::new(FramePacing::OnRequest);
+        s.set_period(Some(ms(8)));
+        s.request_at(t0 + ms(100));
+        assert_eq!(s.deadline(), Some(t0 + ms(92)));
+        assert!(!s.poll(t0 + ms(91)));
+        assert!(s.poll(t0 + ms(92)), "asked for one period early");
+    }
+
+    #[test]
+    fn a_deadline_is_served_by_the_first_frame_whose_target_reaches_it() {
+        let t0 = Instant::now();
+        let mut s = FrameSchedule::new(FramePacing::OnRequest);
+        s.set_period(Some(ms(8)));
+        s.request_at(t0 + ms(100));
+        // A frame for another reason, shown before the deadline: not served.
+        s.request(FrameReason::Insets);
+        let served = s.begin_frame(t0 + ms(96));
+        assert_eq!(served.to_string(), "insets");
+        s.end_frame();
+        assert!(s.poll(t0 + ms(96)), "still pending, within a period");
+        let served = s.begin_frame(t0 + ms(104));
+        assert!(served.contains(FrameReason::AppAt));
+        s.end_frame();
+        assert_eq!(s.deadline(), None);
+    }
+
+    #[test]
+    fn the_earliest_time_wins() {
+        let t0 = Instant::now();
+        let mut s = FrameSchedule::new(FramePacing::OnRequest);
+        s.request_at(t0 + ms(300));
+        s.request_at(t0 + ms(100));
+        s.request_at(t0 + ms(200));
+        assert_eq!(s.deadline(), Some(t0 + ms(100)));
+    }
+
+    #[test]
+    fn end_frame_reports_a_chained_request() {
+        let t0 = Instant::now();
+        let mut s = FrameSchedule::new(FramePacing::OnRequest);
+        s.request(FrameReason::App);
+        s.begin_frame(t0);
+        s.request(FrameReason::App);
+        assert!(s.end_frame(), "asked for the next frame from this one");
+        assert!(s.poll(t0));
+        s.begin_frame(t0 + ms(16));
+        assert!(!s.end_frame());
+    }
+
+    #[test]
+    fn dt_is_between_targets_and_capped_after_a_wait() {
+        let t0 = Instant::now();
+        let mut s = FrameSchedule::new(FramePacing::OnRequest);
+        s.set_period(Some(ms(8)));
+        s.request(FrameReason::Surface);
+        s.begin_frame(t0);
+        assert_eq!(s.dt(), Duration::ZERO, "the first frame");
+        s.request(FrameReason::App);
+        s.end_frame();
+        s.begin_frame(t0 + ms(8));
+        assert_eq!(s.dt(), ms(8), "a chained frame: the step between targets");
+        s.end_frame();
+        // An idle wait of 5 s, then a tap.
+        s.request(FrameReason::App);
+        s.begin_frame(t0 + ms(5008));
+        assert_eq!(s.dt(), ms(8), "after a wait: capped at one period");
+        s.end_frame();
+        // Without a known period the cap is 60 Hz's.
+        let mut s = FrameSchedule::new(FramePacing::OnRequest);
+        s.begin_frame(t0);
+        s.end_frame();
+        s.begin_frame(t0 + ms(1000));
+        assert_eq!(s.dt(), DEFAULT_PERIOD);
+    }
+
+    #[test]
+    fn continuous_requests_the_next_frame_from_each() {
+        let t0 = Instant::now();
+        let mut s = FrameSchedule::new(FramePacing::Continuous);
+        s.request(FrameReason::Surface);
+        s.begin_frame(t0);
+        assert!(s.end_frame(), "continuous chains every frame");
+        assert!(s.poll(t0));
+        let served = s.begin_frame(t0 + ms(30));
+        assert_eq!(served.to_string(), "continuous");
+        assert_eq!(s.dt(), ms(30), "not capped: the frame before asked");
+        s.end_frame();
+        // A suspension breaks the chain: the next step is capped.
+        s.break_chain();
+        s.begin_frame(t0 + ms(60_000));
+        assert_eq!(s.dt(), DEFAULT_PERIOD);
+    }
+
+    #[test]
+    fn an_aborted_frame_leaves_its_reasons_pending() {
+        let t0 = Instant::now();
+        let mut s = FrameSchedule::new(FramePacing::OnRequest);
+        s.request_at(t0);
+        s.request(FrameReason::Resize);
+        let served = s.begin_frame(t0);
+        s.abort_frame(served);
+        assert!(s.poll(t0));
+        assert_eq!(s.begin_frame(t0).to_string(), "app,resize");
+    }
+
+    #[test]
+    fn a_redraw_nobody_asked_for_is_shown() {
+        let mut s = FrameSchedule::new(FramePacing::OnRequest);
+        assert_eq!(s.begin_frame(Instant::now()).to_string(), "shown");
+    }
+
+    #[test]
+    fn a_requester_asks_from_another_thread() {
+        let t0 = Instant::now();
+        let mut s = FrameSchedule::new(FramePacing::OnRequest);
+        let requester = s.requester();
+        std::thread::spawn(move || requester.request_frame())
+            .join()
+            .unwrap();
+        assert!(s.pending());
+        assert!(s.poll(t0));
+        assert_eq!(s.begin_frame(t0).to_string(), "requester");
+        assert_eq!(s.app_requests(), 1);
+    }
+}
