@@ -764,3 +764,17 @@ and adds to its item 5.
 4. Step 2's host tests add: `Launch::default()` is `Window::Emulated` and
    `Frames::Continuous`; `.window()` and `.frames()` set only their own
    field.
+
+## Amendment — 2026-12-13 01:24 EST: Frames is renamed FramePacing
+
+On the owner's instruction ("yes"), after noting that `Frames` implies a
+list or a count of frames. Throughout the two amendments before this one:
+
+- the enum `Frames` is `FramePacing`, with the same variants
+  (`Continuous`, the default, and `OnRequest`);
+- the builder method `Launch::frames` is `Launch::frame_pacing`;
+- `Launch`'s crate-private field `frames` is `frame_pacing`.
+
+So an app opts in with
+`Launch::default().frame_pacing(FramePacing::OnRequest)`. The VERSIONS.md
+paragraph, the README section and the tests use these names.
