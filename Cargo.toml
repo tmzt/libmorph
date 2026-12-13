@@ -221,3 +221,8 @@ name = "hifps"
 # Disk pressure: a 15 s watch of the data directory's volume, logged.
 [[example]]
 name = "diskwatch"
+
+# Frames on request: staggered timers, a timed animation and a timed
+# Skipped, untouched, with a key=value log for idle_check.sh.
+[[example]]
+name = "idle"
