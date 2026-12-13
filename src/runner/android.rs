@@ -8,12 +8,12 @@ use libmobile::android::android_activity::input::{
     ToolType,
 };
 use libmobile::android::{
-    AndroidApp, ControlFlow, DEFAULT_POLL_TIMEOUT, InputEvent, InputStatus, MobileApp,
-    SurfaceTarget, Vsync,
+    AndroidApp, ControlFlow, InputEvent, InputStatus, MobileApp, SurfaceTarget, Vsync,
 };
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle};
 
 use super::shell::{FrameStatus, Shell};
+use crate::frames::FrameReason;
 use crate::gpu::{self, DeviceRequest};
 use crate::input::KeyRouting;
 use crate::pipeline_cache::PipelineCacheStore;
@@ -31,10 +31,31 @@ use crate::{
 ///     libmorph::run_android::<MyApp>(app);
 /// }
 /// ```
+///
+/// This is [`run_android_with`] with [`Launch::default`](crate::Launch).
 pub fn run_android<A: MorphApp>(app: AndroidApp) {
+    run_android_with::<A>(app, crate::Launch::default());
+}
+
+/// Run `A` until the activity is destroyed, started as `launch` says. On
+/// Android only its [`FramePacing`](crate::FramePacing) is read; its
+/// window is a desktop setting.
+///
+/// ```ignore
+/// #[unsafe(no_mangle)]
+/// fn android_main(app: libmorph::AndroidApp) {
+///     let launch = libmorph::Launch::default().frame_pacing(libmorph::FramePacing::OnRequest);
+///     libmorph::run_android_with::<MyApp>(app, launch);
+/// }
+/// ```
+pub fn run_android_with<A: MorphApp>(app: AndroidApp, launch: crate::Launch) {
+    // A `FrameRequester`'s wake: libmobile's redraw, which wakes the loop
+    // at the next vsync and runs a frame for the request.
+    crate::frames::set_waker(Some(Box::new(libmobile::android::request_redraw)));
     libmobile::android::run(
         app,
         Adapter::<A> {
+            frame_pacing: launch.frame_pacing,
             shell: None,
             failed: false,
             resumed: false,
@@ -65,6 +86,8 @@ impl HasDisplayHandle for AndroidDisplay {
 }
 
 struct Adapter<A> {
+    /// How frames are paced, from the app's `Launch`.
+    frame_pacing: crate::FramePacing,
     shell: Option<Shell<A>>,
     /// Bring-up failed; don't retry on every window.
     failed: bool,
@@ -233,6 +256,9 @@ impl<A: MorphApp> Adapter<A> {
         let ask = setup.capture && !libmobile::android::permission_granted(app, RECORD_AUDIO);
         setup.capture &= !ask;
         let mut ctx = MorphContext::new(gpu, spec, Vec::new(), crate::Audio::open(setup));
+        ctx.frames.set_pacing(self.frame_pacing);
+        ctx.frames
+            .set_period(Some(libmobile::android::vsync_period()));
         ctx.safe_area = self.safe_area;
         ctx.scale_factor = scale_factor(app);
         ctx.data_dir = crate::storage::ensure(libmobile::android::dirs::files_dir());
@@ -444,22 +470,70 @@ impl<A: MorphApp> Adapter<A> {
         }
     }
 
-    /// Render a frame while resumed, replacing a lost surface.
-    fn frame(&mut self, app: &AndroidApp) {
+    /// Render a frame while resumed, for the vsync libmobile delivered,
+    /// replacing a lost surface.
+    fn frame(&mut self, app: &AndroidApp, vsync: Vsync) {
         let Some(shell) = &mut self.shell else {
             return;
         };
-        if !self.resumed || shell.frame(web_time::Instant::now()) != FrameStatus::Lost {
+        if !self.resumed {
+            return;
+        }
+        let (target, period) = vsync_target(vsync);
+        shell.ctx.frames.set_period(Some(period));
+        if shell.frame(target) != FrameStatus::Lost {
             return;
         }
         if let Some(target) = SurfaceTarget::current(app) {
             let size = target.size();
             match shell.instance().create_surface(target) {
-                Ok(surface) => shell.attach(surface, size),
+                Ok(surface) => {
+                    shell.attach(surface, size);
+                    shell.ctx.frames.request(FrameReason::Rebuilt);
+                }
                 Err(error) => log::error!("libmorph: {}", GpuError::CreateSurface(error)),
             }
         }
     }
+
+    /// Turn pending frame requests into libmobile's redraw (plan
+    /// 20261213_01, step 4): only while resumed with a surface and a
+    /// device. What stays pending is asked for when they come back.
+    fn schedule_frames(&mut self) {
+        let Some(shell) = &mut self.shell else {
+            return;
+        };
+        if self.resumed
+            && shell.has_surface()
+            && shell.has_device()
+            && shell.ctx.frames.poll(web_time::Instant::now())
+        {
+            libmobile::android::request_redraw();
+        }
+    }
+
+    /// Ask for a frame for an event libmorph handles itself.
+    fn request(&mut self, why: FrameReason) {
+        if let Some(shell) = &mut self.shell {
+            shell.ctx.frames.request(why);
+        }
+    }
+}
+
+/// When a frame for `vsync` is expected on screen, and the display's
+/// refresh period. libmobile gives the vsync's time in nanoseconds of
+/// `CLOCK_MONOTONIC`, which a `std::time::Instant` cannot be built from, so
+/// the frame's time is taken as now: the redraw runs just after the vsync
+/// callback, and the target is one period after it.
+fn vsync_target(vsync: Vsync) -> (web_time::Instant, std::time::Duration) {
+    let period = u64::try_from(vsync.period_nanos)
+        .ok()
+        .filter(|nanos| *nanos > 0)
+        .map_or(
+            crate::frames::DEFAULT_PERIOD,
+            std::time::Duration::from_nanos,
+        );
+    (web_time::Instant::now() + period, period)
 }
 
 impl<A: MorphApp> MobileApp for Adapter<A> {
@@ -476,6 +550,7 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
             }
             MobileEvent::Resume => {
                 self.resumed = true;
+                self.request(FrameReason::Resume);
                 if let Some(shell) = &self.shell {
                     shell.ctx.audio.resume();
                 }
@@ -487,6 +562,7 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
                 }
             }
             MobileEvent::Insets(insets) => {
+                self.request(FrameReason::Insets);
                 self.safe_area = insets.safe_area.into();
                 if let Some(shell) = &mut self.shell {
                     shell.ctx.safe_area = self.safe_area;
@@ -592,7 +668,15 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
             // A density change with no new size still reaches `on_resize`.
             MobileEvent::ConfigChanged => {
                 if let Some(shell) = &mut self.shell {
-                    shell.ctx.scale_factor = scale_factor(app);
+                    let scale = scale_factor(app);
+                    // A new density, else night mode, orientation or locale.
+                    let why = if scale == shell.ctx.scale_factor {
+                        FrameReason::Appearance
+                    } else {
+                        FrameReason::Scale
+                    };
+                    shell.ctx.frames.request(why);
+                    shell.ctx.scale_factor = scale;
                 }
                 if let Some(target) = SurfaceTarget::current(app) {
                     self.report_size(app, target.size());
@@ -604,6 +688,8 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
                     shell.shutdown();
                 }
             }
+            // Android asks for the window to be redrawn.
+            MobileEvent::RedrawNeeded => self.request(FrameReason::RedrawNeeded),
             _ => {}
         }
         self.check_exit(app);
@@ -647,36 +733,30 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
         if let Some(shell) = &mut self.shell {
             shell.poll_gpu();
         }
+        self.schedule_frames();
         self.check_exit(app);
     }
 
-    /// A vsync came for the redraw asked for: the frame, and the next one
-    /// asked for at once, so every vsync is drawn while visible, as the
-    /// loop drew before libmobile paced redraws.
-    fn redraw_requested(&mut self, app: &AndroidApp, _vsync: Vsync) {
-        self.frame(app);
-        libmobile::android::request_redraw();
+    /// A vsync came for the redraw asked for: the frame, then the next one
+    /// asked for if this one requested it (under `Continuous`, always).
+    fn redraw_requested(&mut self, app: &AndroidApp, vsync: Vsync) {
+        self.frame(app, vsync);
+        self.schedule_frames();
         self.check_exit(app);
     }
 
+    /// Wait for an event, a bridge report or a requested redraw, and no
+    /// later than the earliest deadline: the GPU release clock and restore
+    /// retry, the disk grade going stale, audio recovery, memory samples
+    /// and the next requested frame time (one refresh period early).
     fn control_flow(&self) -> ControlFlow {
-        let now = web_time::Instant::now();
-        // Render continuously while visible; the redraw libmobile paces by
-        // vsync wakes the loop for each frame.
-        if self.resumed && self.shell.as_ref().is_some_and(Shell::has_surface) {
-            return ControlFlow::Poll;
-        }
-        // Otherwise wake for the release clock if it is due sooner.
-        // And for a disk grade going stale (`Unknown` after twice the
-        // watch's interval without a reading, as while paused).
-        let deadline = self
+        match self
             .shell
             .as_ref()
-            .and_then(|shell| shell.next_deadline(false));
-        let until = deadline.map(|at| at.saturating_duration_since(now));
-        let wait = until.map_or(DEFAULT_POLL_TIMEOUT, |until| {
-            until.min(DEFAULT_POLL_TIMEOUT)
-        });
-        ControlFlow::from_poll_timeout(Some(wait), now)
+            .and_then(|shell| shell.next_deadline(false))
+        {
+            Some(at) => ControlFlow::WaitUntil(at),
+            None => ControlFlow::Wait,
+        }
     }
 }

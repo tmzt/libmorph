@@ -174,7 +174,6 @@ thread_local! {
 }
 
 /// Set (or clear) the loop's waker; the runner calls it before `init`.
-#[cfg_attr(target_os = "android", allow(dead_code))] // Until step 4.
 pub(crate) fn set_waker(waker: Option<Waker>) {
     #[cfg(not(target_arch = "wasm32"))]
     {
@@ -277,19 +276,17 @@ impl FrameSchedule {
         }
     }
 
-    #[cfg_attr(target_os = "android", allow(dead_code))] // Until step 4.
     pub(crate) fn set_pacing(&mut self, pacing: FramePacing) {
         self.pacing = pacing;
     }
 
-    #[cfg_attr(target_os = "android", allow(dead_code))] // Until step 4.
     /// The display's refresh period, where the platform reports one.
     pub(crate) fn set_period(&mut self, period: Option<Duration>) {
         self.period = period.filter(|period| !period.is_zero());
     }
 
     /// The display's refresh period, where the platform reports one.
-    #[cfg_attr(target_os = "android", allow(dead_code))] // Until step 4.
+    #[cfg_attr(target_os = "android", allow(dead_code))] // The winit runner's.
     pub(crate) fn period(&self) -> Option<Duration> {
         self.period
     }
@@ -331,7 +328,6 @@ impl FrameSchedule {
         }
     }
 
-    #[cfg_attr(target_os = "android", allow(dead_code))] // Until step 4.
     /// The pending `at` is within reach of a frame asked for at `now`: one
     /// refresh period before it, or at it where the period is unknown.
     fn at_due(&self, now: Instant) -> bool {
@@ -343,7 +339,6 @@ impl FrameSchedule {
         })
     }
 
-    #[cfg_attr(target_os = "android", allow(dead_code))] // Until step 4.
     /// At an iteration: `true` when a request is pending (or a requested
     /// time is within one period) and the runner must ask the platform
     /// for a redraw. Asking again while one is outstanding is harmless.

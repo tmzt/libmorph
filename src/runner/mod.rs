@@ -21,7 +21,7 @@ mod trackpad;
 mod winit;
 
 #[cfg(all(target_os = "android", feature = "mobile"))]
-pub use android::run_android;
+pub use android::{run_android, run_android_with};
 #[cfg(script_runner)]
 pub(crate) use script::run as run_script;
 #[cfg(not(target_os = "android"))]
