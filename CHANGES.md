@@ -2625,3 +2625,56 @@ out/poker/log.md (20261212_22_phone_memory_samples): step 3 holds.
 ## 2026-12-13 01:05 EST — Frames on request (plan 20261213_01_FRAMES_ON_REQUEST_PLAN)
 
 New planned work: `MorphContext::request_frame()`, `request_frame_at(Instant)` and `frame_requester()`, with `update` and `render` run only for a due frame on desktop, web and Android (over libmobile's redraw plan, 20261213_01_REDRAW_AND_CONTROL_FLOW_PLAN, released as 0.5.13), the frames an app cannot know about scheduled by libmorph, the pumps moved out of the frame, and `RenderStatus::Skipped` kept and logged for a due frame; a timed `idle` example with a log checker tests it before Felt adopts it. Asked for by the owner, so a still screen stops drawing. Draft, awaiting approval; a behaviour change, so 0.14.0.
+
+## 2026-12-13 05:11 EST — Frames on request: departures in steps 1 to 6
+
+Plan docs/design/20261213_01_FRAMES_ON_REQUEST_PLAN.md, small departures
+needed to make it work (Rule 1.7), by step:
+
+- **Step 1.** libmorph-build has to move to libmobile 0.5.13 too: libmobile
+  declares `links = "libmobile"`, so two versions cannot be in one graph.
+  Both manifests moved in one commit and libmorph-build 0.5.11 was
+  released (tag `libmorph-build-v0.5.11`), although the plan left
+  libmorph-build untouched. The step 1 adapter used `ControlFlow::Poll`
+  while visible, as before. The Android clippy check is run with `--lib`:
+  `--all-targets` for aarch64-linux-android already failed before this
+  plan (config.rs tests and examples/touch.rs's env_logger).
+- **Step 2.** `Launch` and `FramePacing` are available without the
+  `desktop` feature and `run_with` is no longer gated on it, so Android
+  and the web can be given a `Launch`; `Launch::new` and `.window()`
+  stay desktop-only, and `Launch` keeps `Copy` and `PartialEq`. An
+  internal `FrameReason::Continuous` names the frames `Continuous` pacing
+  asks for. `Overlay` is never requested: the overlay has no changing
+  state. A frame for a requested time does not chain `dt` (capped at one
+  period). Scripted runs pump inside the frame, so the goldens are
+  unchanged, and the memory sampler counts frames rather than loop
+  iterations. The shell's pump test uses a media answer, since scripted
+  audio is silent. The script runner prints `libmorph: frames requested:
+  N`.
+- **Step 3.** No example was changed to `OnRequest`: under the amendment
+  of 01:21 every example but `idle` stays `Continuous`, so step 3's
+  **Done when** (with `touch`) needs a local, uncommitted change to
+  `touch`; the commands are in out/frames/LOG.md. The Mac's screen was
+  locked throughout, so no window check was run.
+- **Step 4.** The frame target on Android is now plus one period
+  (`vsync_period`), not the Choreographer's frame time: std's `Instant`
+  cannot be made from CLOCK_MONOTONIC nanoseconds without a
+  `clock_gettime` call, which libmorph does not make outside libmobile. A
+  libmobile `Vsync` instant would fix it. The APKs were not built (disk:
+  about 1.4 GB free); every Android example crate passes clippy for
+  aarch64-linux-android. The plan's `scripts/android.sh` is
+  `examples/android/build.sh` in libmorph.
+- **Step 5.** The Skipped line is logged at `info`. The README's "Frames
+  on request" section is written in the release commit (amendment of
+  01:18), not here.
+- **Step 6.** A frame whose surface gives no image while hidden
+  (`Occluded`, or no surface) is held for 250 ms unless an event requests
+  one first; a timeout, outdated or lost surface still retries at once.
+  Without it a locked Mac's hidden window ran 109,863 skipped redraws in
+  5 s; with it, 19. The `idle` log adds keys the plan did not list
+  (`target=`, `anim=`, `after_skip=` on `frame`, `second=` on `summary`)
+  and two events (`ev=start`, `ev=layout` with the tag's pixel), and its
+  `ev=screencap` lines name a file and are matched by log order, not by
+  `t`. The checker reads raw captures with `od` and `wc` besides bash and
+  awk. The 120 s Mac and S23 runs, the APK and the battery reading are
+  still to do; their commands are in out/frames/LOG.md.
