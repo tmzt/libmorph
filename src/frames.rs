@@ -16,8 +16,10 @@
 //! frame, the loop wakes one refresh period before `t` and asks for the
 //! redraw then.
 
+use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use web_time::Instant;
@@ -155,20 +157,47 @@ impl std::fmt::Display for FrameReasons {
 /// The refresh period assumed where the platform gives none, for `dt`'s cap.
 pub(crate) const DEFAULT_PERIOD: Duration = Duration::from_nanos(16_666_667);
 
-type Waker = Arc<dyn Fn() + Send + Sync>;
-
 /// The runner's way to wake its loop from another thread: winit's proxy,
 /// libmobile's `request_redraw`. One per process, since there is one loop.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) type Waker = Box<dyn Fn() + Send + Sync>;
+/// On the web there is one thread, and winit's proxy is not `Send` there.
+#[cfg(target_arch = "wasm32")]
+pub(crate) type Waker = Box<dyn Fn()>;
+
+#[cfg(not(target_arch = "wasm32"))]
 static WAKER: Mutex<Option<Waker>> = Mutex::new(None);
+
+#[cfg(target_arch = "wasm32")]
+thread_local! {
+    static WAKER: std::cell::RefCell<Option<Waker>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Set (or clear) the loop's waker; the runner calls it before `init`.
+#[cfg_attr(target_os = "android", allow(dead_code))] // Until step 4.
+pub(crate) fn set_waker(waker: Option<Waker>) {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        *WAKER.lock().unwrap_or_else(|e| e.into_inner()) = waker;
+    }
+    #[cfg(target_arch = "wasm32")]
+    WAKER.with(|slot| *slot.borrow_mut() = waker);
+}
 
 /// Wake the loop if it is waiting, from any thread: a cpal error
 /// callback, a [`FrameRequester`]. Nothing without a runner (scripted
 /// runs, tests).
 pub(crate) fn wake_loop() {
-    let waker = WAKER.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    if let Some(waker) = waker {
+    #[cfg(not(target_arch = "wasm32"))]
+    if let Some(waker) = &*WAKER.lock().unwrap_or_else(|e| e.into_inner()) {
         waker();
     }
+    #[cfg(target_arch = "wasm32")]
+    WAKER.with(|slot| {
+        if let Some(waker) = &*slot.borrow() {
+            waker();
+        }
+    });
 }
 
 /// A handle for asking for a frame from another thread: a worker
@@ -248,15 +277,21 @@ impl FrameSchedule {
         }
     }
 
-    #[allow(dead_code)] // Until the runners schedule frames (steps 3 and 4).
+    #[cfg_attr(target_os = "android", allow(dead_code))] // Until step 4.
     pub(crate) fn set_pacing(&mut self, pacing: FramePacing) {
         self.pacing = pacing;
     }
 
-    #[allow(dead_code)] // Until the runners schedule frames (steps 3 and 4).
+    #[cfg_attr(target_os = "android", allow(dead_code))] // Until step 4.
     /// The display's refresh period, where the platform reports one.
     pub(crate) fn set_period(&mut self, period: Option<Duration>) {
         self.period = period.filter(|period| !period.is_zero());
+    }
+
+    /// The display's refresh period, where the platform reports one.
+    #[cfg_attr(target_os = "android", allow(dead_code))] // Until step 4.
+    pub(crate) fn period(&self) -> Option<Duration> {
+        self.period
     }
 
     /// Ask for a frame. Made while a frame runs, it is for the next one.
@@ -283,7 +318,7 @@ impl FrameSchedule {
         }
     }
 
-    #[allow(dead_code)] // Until the runners schedule frames (steps 3 and 4).
+    #[cfg_attr(not(script_runner), allow(dead_code))] // Scripted runs log it.
     /// The requests the app has made in this run.
     pub(crate) fn app_requests(&self) -> u64 {
         self.app_requests.load(Ordering::Relaxed)
@@ -296,7 +331,7 @@ impl FrameSchedule {
         }
     }
 
-    #[allow(dead_code)] // Until the runners schedule frames (steps 3 and 4).
+    #[cfg_attr(target_os = "android", allow(dead_code))] // Until step 4.
     /// The pending `at` is within reach of a frame asked for at `now`: one
     /// refresh period before it, or at it where the period is unknown.
     fn at_due(&self, now: Instant) -> bool {
@@ -308,7 +343,7 @@ impl FrameSchedule {
         })
     }
 
-    #[allow(dead_code)] // Until the runners schedule frames (steps 3 and 4).
+    #[cfg_attr(target_os = "android", allow(dead_code))] // Until step 4.
     /// At an iteration: `true` when a request is pending (or a requested
     /// time is within one period) and the runner must ask the platform
     /// for a redraw. Asking again while one is outstanding is harmless.
@@ -317,12 +352,6 @@ impl FrameSchedule {
         let wanted = !self.reasons.is_empty() || self.at_due(now);
         self.asked = wanted;
         wanted
-    }
-
-    #[allow(dead_code)] // Until the runners schedule frames (steps 3 and 4).
-    /// Whether a request is pending, without asking.
-    pub(crate) fn pending(&self) -> bool {
-        !self.reasons.is_empty() || self.shared.requested.load(Ordering::SeqCst)
     }
 
     /// The deadline the loop must wake for: one period before the pending
@@ -574,7 +603,6 @@ mod tests {
         std::thread::spawn(move || requester.request_frame())
             .join()
             .unwrap();
-        assert!(s.pending());
         assert!(s.poll(t0));
         assert_eq!(s.begin_frame(t0).to_string(), "requester");
         assert_eq!(s.app_requests(), 1);

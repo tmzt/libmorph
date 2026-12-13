@@ -14,6 +14,7 @@ use winit::window::{Window, WindowId};
 
 use super::shell::{FrameStatus, Shell};
 use crate::config::Startup;
+use crate::frames::FrameReason;
 use crate::gpu::{self, BringUp, DeviceRequest};
 use crate::input::{MouseOutput, MouseTouch, key_from_winit};
 #[cfg(target_os = "macos")]
@@ -27,6 +28,16 @@ mod windows;
 type Boot = Result<(BringUp, wgpu::Surface<'static>), GpuError>;
 
 struct Ready(Boot);
+
+/// What the loop's proxy carries: the web's GPU bring-up, and a wake from
+/// another thread (a `FrameRequester`, a cpal error callback) so a waiting
+/// loop runs an iteration.
+enum UserEvent {
+    /// Only the web brings the GPU up asynchronously.
+    #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+    Ready(Box<Ready>),
+    Wake,
+}
 
 /// Run `A` until its window closes.
 ///
@@ -130,7 +141,7 @@ fn start<A: MorphApp>(
     let mode = mode(app_window, &launch);
     #[cfg(target_os = "macos")]
     let pad = Pad::new(launch.options.trackpad, &launch.spec, mode.desktop());
-    let mut builder = EventLoop::<Ready>::with_user_event();
+    let mut builder = EventLoop::<UserEvent>::with_user_event();
     // A desktop window installs the standard menus itself.
     #[cfg(all(feature = "desktop", target_os = "macos"))]
     if mode.desktop() {
@@ -138,6 +149,11 @@ fn start<A: MorphApp>(
         builder.with_default_menu(false);
     }
     let event_loop = builder.build()?;
+    let proxy = event_loop.create_proxy();
+    let waker = proxy.clone();
+    crate::frames::set_waker(Some(Box::new(move || {
+        let _ = waker.send_event(UserEvent::Wake);
+    })));
     #[cfg_attr(target_arch = "wasm32", allow(unused_mut))]
     let mut handler = Handler::<A> {
         launch: Some(launch),
@@ -145,7 +161,7 @@ fn start<A: MorphApp>(
         frame_pacing,
         #[cfg(all(feature = "desktop", target_os = "macos"))]
         frame_file: frame_file::<A>(mode),
-        proxy: event_loop.create_proxy(),
+        proxy,
         display: event_loop.owned_display_handle(),
         window: None,
         shell: None,
@@ -232,7 +248,7 @@ struct Handler<A> {
     #[cfg(all(feature = "desktop", target_os = "macos"))]
     frame_file: Option<std::path::PathBuf>,
     #[cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
-    proxy: EventLoopProxy<Ready>,
+    proxy: EventLoopProxy<UserEvent>,
     display: OwnedDisplayHandle,
     window: Option<Arc<Window>>,
     shell: Option<Shell<A>>,
@@ -464,7 +480,7 @@ impl<A: MorphApp> Handler<A> {
             let _ = event_loop;
             let proxy = self.proxy.clone();
             wasm_bindgen_futures::spawn_local(async move {
-                let _ = proxy.send_event(Ready(boot.await));
+                let _ = proxy.send_event(UserEvent::Ready(Box::new(Ready(boot.await))));
             });
         }
     }
@@ -517,7 +533,8 @@ impl<A: MorphApp> Handler<A> {
                 self.shell = Some(shell);
                 #[cfg(all(feature = "desktop", target_os = "macos"))]
                 self.record_frame();
-                window.request_redraw();
+                // The first frame was requested by the start (`Surface`).
+                self.schedule_frames();
             }
             Err(error) => self.fail(event_loop, error),
         }
@@ -591,6 +608,10 @@ impl<A: MorphApp> Handler<A> {
 /// The refresh period of the window's display, where winit reports its
 /// rate.
 fn refresh_period(window: &Window) -> Option<std::time::Duration> {
+    // winit's web monitors cannot be read.
+    if cfg!(target_arch = "wasm32") {
+        return None;
+    }
     let millihertz = window.current_monitor()?.refresh_rate_millihertz()?;
     (millihertz > 0).then(|| std::time::Duration::from_secs_f64(1000.0 / f64::from(millihertz)))
 }
@@ -751,7 +772,7 @@ fn emulated_safe_area(spec: &DeviceSpec, (width, height): (u32, u32)) -> SafeAre
     )
 }
 
-impl<A: MorphApp> ApplicationHandler<Ready> for Handler<A> {
+impl<A: MorphApp> ApplicationHandler<UserEvent> for Handler<A> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         crate::system_events::publish(crate::system_events::SystemEvent::Visible(true));
         // Before the first resume there is no shell yet, and the stream is
@@ -783,12 +804,18 @@ impl<A: MorphApp> ApplicationHandler<Ready> for Handler<A> {
             shell.poll_disk(self.hidden);
             shell.pump();
         }
-        self.poll_gpu(event_loop);
+        self.poll_gpu();
+        self.schedule_frames();
+        self.set_control_flow(event_loop);
         self.check_exit(event_loop);
     }
 
-    fn user_event(&mut self, event_loop: &ActiveEventLoop, Ready(boot): Ready) {
-        self.ready(event_loop, boot);
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        match event {
+            UserEvent::Ready(ready) => self.ready(event_loop, ready.0),
+            // `about_to_wait` follows: the pumps and the schedule run there.
+            UserEvent::Wake => {}
+        }
         self.check_exit(event_loop);
     }
 
@@ -826,30 +853,43 @@ impl<A: MorphApp> ApplicationHandler<Ready> for Handler<A> {
 
 impl<A: MorphApp> Handler<A> {
     /// The release clock and the restore retry (plan 20261111_03, decisions
-    /// 8 and 10): the loop wakes when either is next due, and draws again
-    /// once a retried restore succeeds.
-    fn poll_gpu(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(shell) = &mut self.shell else {
+    /// 8 and 10). A retried restore that succeeds attaches its surface,
+    /// which requests a frame.
+    fn poll_gpu(&mut self) {
+        if let Some(shell) = &mut self.shell {
+            shell.poll_gpu();
+        }
+    }
+
+    /// Turn pending frame requests into a redraw of the active window
+    /// (plan 20261213_01, step 3): only with a surface and a device, so a
+    /// suspended app, or a releasing app's hidden window, waits rather
+    /// than spins. What stays pending is asked for when a surface comes.
+    fn schedule_frames(&mut self) {
+        let (Some(shell), Some(window)) = (&mut self.shell, &self.window) else {
             return;
         };
-        let had_surface = shell.has_surface();
-        shell.poll_gpu();
-        // The disk timer, a grade going stale, the audio recovery and
-        // the memory sampler wake the loop too.
-        let deadline = shell.next_deadline(self.hidden);
-        if !had_surface
-            && shell.has_surface()
-            && let Some(window) = &self.window
+        if shell.has_surface()
+            && shell.has_device()
+            && shell.ctx.frames.poll(web_time::Instant::now())
         {
             window.request_redraw();
         }
-        #[cfg(not(target_arch = "wasm32"))]
+    }
+
+    /// Wait for the next event, or no later than the earliest deadline:
+    /// the GPU release clock and restore retry, the disk timer, audio
+    /// recovery, memory samples and the next requested frame time (one
+    /// refresh period early). A requested redraw wakes the loop by itself.
+    fn set_control_flow(&self, event_loop: &ActiveEventLoop) {
+        let deadline = self
+            .shell
+            .as_ref()
+            .and_then(|shell| shell.next_deadline(self.hidden));
         event_loop.set_control_flow(match deadline {
             Some(at) => winit::event_loop::ControlFlow::WaitUntil(at),
             None => winit::event_loop::ControlFlow::Wait,
         });
-        #[cfg(target_arch = "wasm32")]
-        let _ = (event_loop, deadline);
     }
 
     /// The window was covered or minimised (`true`), or shown again
@@ -868,6 +908,10 @@ impl<A: MorphApp> Handler<A> {
             shell.disk_resume();
         }
         if !Shell::<A>::releases() {
+            // A `Keep` app keeps its surface: shown again, it draws again.
+            if !occluded && let Some(shell) = &mut self.shell {
+                shell.ctx.frames.request(FrameReason::Shown);
+            }
             return;
         }
         let Some(shell) = &mut self.shell else {
@@ -916,10 +960,10 @@ impl<A: MorphApp> Handler<A> {
             return;
         }
         match shell.instance().create_surface(window.clone()) {
+            // Attaching requests the frame (`Surface`).
             Ok(surface) => {
                 let size = window.inner_size();
                 shell.attach(surface, (size.width, size.height));
-                window.request_redraw();
             }
             Err(error) => self.fail(event_loop, GpuError::CreateSurface(error).into()),
         }
@@ -971,8 +1015,17 @@ impl<A: MorphApp> Handler<A> {
                 }
             }
             WindowEvent::ScaleFactorChanged { .. } => {
+                if let Some(shell) = &mut self.shell {
+                    shell.ctx.frames.request(FrameReason::Scale);
+                }
                 if let Some(size) = self.window.as_ref().map(|window| window.inner_size()) {
                     self.resized((size.width, size.height));
+                }
+            }
+            // The system's light or dark appearance.
+            WindowEvent::ThemeChanged(_) => {
+                if let Some(shell) = &mut self.shell {
+                    shell.ctx.frames.request(FrameReason::Appearance);
                 }
             }
             WindowEvent::Occluded(occluded) if self.primary() => {
@@ -993,23 +1046,26 @@ impl<A: MorphApp> Handler<A> {
                 {
                     shell.update_held = held;
                 }
-                if shell.frame(web_time::Instant::now()) == FrameStatus::Lost {
+                // When the frame is expected on screen: one refresh period
+                // from now, where winit gives the display's rate.
+                let now = web_time::Instant::now();
+                let target = shell.ctx.frames.period().map_or(now, |period| now + period);
+                if shell.frame(target) == FrameStatus::Lost {
                     match shell.instance().create_surface(window.clone()) {
                         Ok(surface) => {
                             let size = window.inner_size();
                             shell.attach(surface, (size.width, size.height));
+                            shell.ctx.frames.request(FrameReason::Rebuilt);
                         }
                         Err(error) => {
                             return self.fail(event_loop, GpuError::CreateSurface(error).into());
                         }
                     }
                 }
-                // Without a surface (suspended, or a releasing app's hidden
-                // window) the loop waits rather than spins; attaching one
-                // asks for the next frame.
-                if shell.has_surface() {
-                    window.request_redraw();
-                }
+                // The next frame of this window, if this one asked for it
+                // (under `Continuous`, always). Without a surface the loop
+                // waits rather than spins; attaching one asks again.
+                self.schedule_frames();
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let size = self.surface_size();

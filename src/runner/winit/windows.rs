@@ -174,6 +174,7 @@ impl<A: MorphApp> Handler<A> {
         let size = shell.ctx.surface_size;
         if let Some(window) = &self.window {
             place(&mut shell.ctx, window, size, self.mode);
+            shell.ctx.frames.request(crate::frames::FrameReason::Shown);
             window.request_redraw();
         }
     }
@@ -275,6 +276,9 @@ impl<A: MorphApp> Handler<A> {
         });
         self.activate(id);
         self.record_frame();
+        if let Some(shell) = &mut self.shell {
+            shell.ctx.frames.request(crate::frames::FrameReason::Shown);
+        }
         window.request_redraw();
     }
 }
