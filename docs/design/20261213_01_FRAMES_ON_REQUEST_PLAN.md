@@ -578,3 +578,51 @@ Changed: `RenderStatus::Skipped` for a due frame is logged; Added:
    wasm32, where it is web_time's type. That puts web_time in Rule 5.5's
    chain for web builds. Acceptable, or should the web use a
    `Duration`-from-now variant instead?
+
+## Amendment — 2026-12-13 01:16 EST: the owner's answers; a requested time is a deadline met at its vsync
+
+The owner answered section 8 and added one point ("not sure if the wait
+time should be exact, if it can get closer to vsync that's better and
+should be seen as a deadline"). This replaces decision 2's sentence "or
+when a `request_frame_at` time has passed (it then becomes a request, so
+it too is paced by the platform)", decision 7, and open questions 1 to 3.
+
+1. **A requested time is a deadline, met on its vsync.** Turning a time
+   into a request only once it has passed can make a frame up to two
+   vsync intervals late: the loop wakes after `t`, then waits for the
+   next vsync. Instead:
+   - each frame has a **target time**: when it is expected on screen. On
+     Android it is libmobile's `Vsync::frame_time` plus one
+     `Vsync::period` (libmobile's plan, its amendment of this time). On
+     desktop and web it is the redraw's time plus the monitor's refresh
+     period where winit gives one (`refresh_rate_millihertz`), else the
+     redraw's time;
+   - `request_frame_at(t)` is served by the first frame whose target time
+     is at or after `t`;
+   - to catch that frame rather than the one after it, libmorph wakes one
+     refresh period before `t` (`WaitUntil(t - period)`) and requests
+     the platform's redraw then. Where the period is unknown it wakes at
+     `t`;
+   - `Frame` gains `target: Instant` (breaking, so in 0.14.0; open
+     question 4 is answered by this field and nothing more). Apps compute
+     what to show from `frame.target`, not from the wall clock, so a
+     change due at `t` is on the first frame shown at or after `t`, and
+     no frame is wasted showing the state just before it.
+   - Lateness is measured as `target - t`. It is under one refresh
+     period whenever the period is known.
+2. **`dt`** is the difference between this frame's target and the
+   previous frame's target, capped at one refresh period (16.7 ms where
+   the period is unknown) for the first frame after an idle wait. This
+   replaces decision 7's zero. An animation started by an event then
+   begins with a normal frame step and never jumps.
+3. **`FrameRequester`** stays in this plan (open question 1). Felt's
+   timers and journal writer use it.
+4. **The audio stall check** (open question 3) stays as written; moving
+   it to the audio thread is a later plan.
+5. Open questions 5 and 6 stay open.
+
+Step 2's host tests add: a deadline served by the frame whose target is
+the first at or after it; a wake scheduled one period early; `dt` capped
+after a wait. Step 6's `idle_check.sh` measures lateness as `target -
+deadline` and requires it to be at or above 0 and under one period plus
+4 ms.
