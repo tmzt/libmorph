@@ -626,3 +626,36 @@ the first at or after it; a wake scheduled one period early; `dt` capped
 after a wait. Step 6's `idle_check.sh` measures lateness as `target -
 deadline` and requires it to be at or above 0 and under one period plus
 4 ms.
+
+## Amendment — 2026-12-13 01:18 EST: the break is called out in VERSIONS.md and the README
+
+On the owner's instruction ("if missing request means the app breaks it
+not only needs to be bumped but called out in VERSIONS and README"). This
+adds to section 7 and to step 7 (the release).
+
+1. **VERSIONS.md.** The 0.14.0 entry opens, before its list, with a
+   paragraph headed **Breaking: frames are drawn only on request**. It
+   says, in plain words:
+   - an app built for 0.13 that never calls `request_frame` or
+     `request_frame_at` draws once at start and on libmorph's own events
+     (resize, resume, insets…), and no longer animates or updates on its
+     own;
+   - how to move: call `ctx.request_frame()` wherever state changes,
+     `ctx.request_frame_at(t)` for timers, and from each animating frame
+     to get the next; compute what to show from `frame.target`; use
+     `frame_requester()` from other threads;
+   - the smallest move for an app that wants the old behaviour while it
+     migrates: call `ctx.request_frame()` at the end of every `render`,
+     which draws every vsync as 0.13 did;
+   - the other observable changes (`dt`, hooks between frames,
+     `Frame::target`).
+2. **README.md.** A section "Frames on request" in the usage part (before
+   the decision table, per Rule 4): what draws a frame, the two calls,
+   `frame.target`, the frames libmorph schedules itself, and a short
+   "Moving from 0.13" box with the same smallest move. The README's
+   introduction gains one sentence that libmorph draws only when asked,
+   from 0.14.
+3. **Step 7's Done when** adds: the VERSIONS.md paragraph and the README
+   section are in the release commit (the README section is an exception
+   to Rule 3.1 for this release, as the decision table is), and every
+   example in `examples/` builds and animates as before under 0.14.0.
