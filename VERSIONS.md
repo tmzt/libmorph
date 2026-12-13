@@ -912,3 +912,9 @@ Additive, so a patch bump:
   suspend, off by default; and `MorphContext::memory_samples()`.
 - Added: the script verb `memory-sample <why>` (`script::Command::MemorySample`,
   a new variant of the `#[non_exhaustive]` `Command`).
+
+## libmorph-build 0.5.11 — 2026-12-13 (tag `libmorph-build-v0.5.11`)
+
+libmobile 0.5.12 to 0.5.13 (compatible), with libmorph 0.14.0, so an app
+can build with both: libmobile declares `links = "libmobile"`, so the two
+crates must name the same libmobile. No public API changes. A patch bump.
