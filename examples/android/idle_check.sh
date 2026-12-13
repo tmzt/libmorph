@@ -81,7 +81,7 @@ if [[ -n "$CAPS" ]]; then
     ' "$LOG")
 fi
 
-awk -v hz="$HZ" -v caps="${CAPS:+1}" -v tags="$TAGS" '
+IDLE_TAGS="$TAGS" awk -v hz="$HZ" -v caps="${CAPS:+1}" '
 function val(key,    k, kv) {
     for (k = 1; k <= nf; k++) { split(F[k], kv, "="); if (kv[1] == key) return kv[2] }
     return ""
@@ -89,7 +89,7 @@ function val(key,    k, kv) {
 function fail(cond, msg) { bad[cond] = bad[cond] msg "\n"; nbad[cond]++ }
 # The tags read from the captures, "<file> <tag>" a line.
 BEGIN {
-    n = split(tags, T, "\n")
+    n = split(ENVIRON["IDLE_TAGS"], T, "\n")
     for (k = 1; k <= n; k++) if (split(T[k], kv, " ") == 2) tagof[kv[1]] = kv[2]
 }
 {
