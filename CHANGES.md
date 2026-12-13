@@ -2621,3 +2621,7 @@ swapped about 24 MB of Felt out, and a sample's pss alone was 25% below
 TOTAL PSS less GL and EGL mtrack, while pss plus swap pss was within 0.3%.
 The check is made with a sample's pss plus swap pss. Run logged in Felt's
 out/poker/log.md (20261212_22_phone_memory_samples): step 3 holds.
+
+## 2026-12-13 01:05 EST — Frames on request (plan 20261213_01_FRAMES_ON_REQUEST_PLAN)
+
+New planned work: `MorphContext::request_frame()`, `request_frame_at(Instant)` and `frame_requester()`, with `update` and `render` run only for a due frame on desktop, web and Android (over libmobile's redraw plan, 20261213_01_REDRAW_AND_CONTROL_FLOW_PLAN, released as 0.5.13), the frames an app cannot know about scheduled by libmorph, the pumps moved out of the frame, and `RenderStatus::Skipped` kept and logged for a due frame; a timed `idle` example with a log checker tests it before Felt adopts it. Asked for by the owner, so a still screen stops drawing. Draft, awaiting approval; a behaviour change, so 0.14.0.
