@@ -918,3 +918,56 @@ Additive, so a patch bump:
 libmobile 0.5.12 to 0.5.13 (compatible), with libmorph 0.14.0, so an app
 can build with both: libmobile declares `links = "libmobile"`, so the two
 crates must name the same libmobile. No public API changes. A patch bump.
+
+## libmorph 0.14.0 — 2026-12-13 (tag `v0.14.0`)
+
+Frames on request (plan `docs/design/20261213_01_FRAMES_ON_REQUEST_PLAN.md`).
+
+**Breaking: the frame loop is rescheduled.** Apps that draw every frame
+keep doing so unchanged: the default pacing, `FramePacing::Continuous`,
+asks for a frame every vsync as 0.13 did. What a caller can still observe
+changing, even under the default:
+
+- the subsystem hooks (`on_audio`, `on_camera`, `on_media`,
+  `on_disk_pressure`, memory samples) run when their events arrive,
+  between frames as well, rather than only just before `update`;
+- `update`'s `dt` is the time between frame targets (when each frame is
+  expected on screen), capped at one refresh period after a wait, rather
+  than the time between loop iterations;
+- `RenderStatus::Skipped` from a due frame is logged, at most one line
+  every 5 s;
+- libmorph draws frames of its own for events it did not redraw for
+  before: Android's RedrawNeeded, and changes of scale and theme;
+- `Launch`'s `window` field is no longer public; build it with
+  `Launch::new(window)` or `Launch::default().window(window)`.
+
+To draw only when something changes, opt in with
+`Launch::default().frame_pacing(FramePacing::OnRequest)` (on Android,
+`run_android_with(app, launch)`), then call `ctx.request_frame()` where
+state changes and from each animating frame, `ctx.request_frame_at(t)` for
+timers, and compute what to show from `ctx.frame_target()`.
+
+- **Breaking** (behaviour): `dt` is measured between frame targets, capped
+  at one period after a wait.
+- **Breaking** (behaviour): the subsystem hooks may run between frames.
+- **Breaking** (behaviour): libmorph schedules frames for RedrawNeeded,
+  scale and theme changes.
+- **Breaking**: `Launch`'s `window` field is crate-private.
+- Changed: `RenderStatus::Skipped` for a due frame is logged at `info`
+  (`libmorph: render skipped N due frames in 5 s`); its image is dropped
+  unpresented.
+- Changed: a hidden window's frame (no surface image) is tried again after
+  250 ms or at the next event, rather than at once.
+- Added: `FramePacing` (`Continuous`, the default, and `OnRequest`),
+  `Launch::frame_pacing`, `Launch::window`, and `Launch` and `run_with`
+  without the `desktop` feature (`Launch::new` and `Launch::window` stay
+  desktop-only).
+- Added: `MorphContext::request_frame`, `request_frame_at(Instant)`,
+  `frame_requester() -> FrameRequester` (`Send`, wakes the loop) and
+  `frame_target() -> Instant`; `libmorph::Instant` (web-time's, `std`'s
+  off the web).
+- Added: `run_android_with(app, launch)`; `run_android(app)` is
+  `run_android_with(app, Launch::default())`.
+- Added: frame trace lines under the log target `libmorph::frames`
+  (`frames t=<s> ev=schedule|lifecycle|frame ...`, at `trace`).
+- Changed: libmobile 0.5.12 to 0.5.13 (compatible).

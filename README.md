@@ -14,6 +14,9 @@ apps. One `MorphApp` runs on desktop, the web and Android.
 The wgpu device and queue persist for the whole run. Only the surface is
 recreated on suspend and resume.
 
+From 0.14 an app can ask libmorph to draw only when something changed
+(`FramePacing::OnRequest`); by default it still draws every vsync.
+
 ## Usage
 
 ```toml
@@ -83,6 +86,45 @@ and which hosts answer it.
 cargo run --example touch -- --device iphone_15
 cargo run --example tone
 ```
+
+### Frames on request
+
+How often `update` and `render` run is set on the `Launch`:
+
+```rust
+use libmorph::{FramePacing, Launch};
+
+libmorph::run_with::<App>(Launch::default().frame_pacing(FramePacing::OnRequest))
+// On Android: libmorph::run_android_with::<App>(app, launch)
+```
+
+- `FramePacing::Continuous`, the default, draws a frame every vsync, as
+  0.13 did: libmorph asks for the next frame at the end of each one. An app
+  written for 0.13 needs no change.
+- `FramePacing::OnRequest` draws a frame only when one is asked for, so a
+  still screen draws nothing. `ctx.request_frame()` asks for one at the
+  next vsync, wherever state changes and from each frame of an animation;
+  `ctx.request_frame_at(t)` asks for one on screen by `t` (a
+  `libmorph::Instant`), drawn at the first vsync at or after it, with the
+  loop woken one refresh period early; the earliest pending time wins, so
+  ask again for the rest in the frame that serves it. `ctx.frame_requester()`
+  is a `Send` handle that does the same from another thread and wakes the
+  loop.
+
+In both modes `ctx.frame_target()` is when the frame being drawn is
+expected on screen; compute what to show from it rather than from the
+clock. `update`'s `dt` is the time between frame targets, capped at one
+refresh period after a wait. libmorph also schedules the frames an app
+cannot know about: a new surface, a resize, a resume, a change of scale,
+appearance or insets, the window shown again, and Android's
+RedrawNeeded. The subsystem hooks (`on_audio`, `on_camera`, `on_media`,
+`on_disk_pressure`) run when their events arrive, between frames too.
+`RenderStatus::Skipped` from a due frame drops its image unpresented and is
+logged (`libmorph: render skipped N due frames in 5 s`, at most every 5 s);
+request a frame first if the skipped change must still be drawn.
+`examples/idle.rs` exercises it all with timers, an animation and a timed
+skip, and logs a line per event (`RUST_LOG=libmorph::frames=trace` shows
+libmorph's own).
 
 ### Owning the frame
 
