@@ -8,10 +8,10 @@ use libmobile::android::android_activity::input::{
     ToolType,
 };
 use libmobile::android::{
-    AndroidApp, DEFAULT_POLL_TIMEOUT, InputEvent, InputStatus, MobileApp, SurfaceTarget,
+    AndroidApp, ControlFlow, DEFAULT_POLL_TIMEOUT, InputEvent, InputStatus, MobileApp,
+    SurfaceTarget, Vsync,
 };
 use raw_window_handle::{DisplayHandle, HandleError, HasDisplayHandle};
-use std::time::Duration;
 
 use super::shell::{FrameStatus, Shell};
 use crate::gpu::{self, DeviceRequest};
@@ -645,17 +645,27 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
         if let Some(shell) = &mut self.shell {
             shell.disk_events();
         }
-        self.frame(app);
         // A releasing app's device goes once it has been off screen for
         // `after`; a failed restore is tried again.
         self.gpu_deadline = self.shell.as_mut().and_then(Shell::poll_gpu);
         self.check_exit(app);
     }
 
-    fn poll_timeout(&self) -> Option<Duration> {
-        // Render continuously while visible; Fifo presentation paces it.
+    /// A vsync came for the redraw asked for: the frame, and the next one
+    /// asked for at once, so every vsync is drawn while visible, as the
+    /// loop drew before libmobile paced redraws.
+    fn redraw_requested(&mut self, app: &AndroidApp, _vsync: Vsync) {
+        self.frame(app);
+        libmobile::android::request_redraw();
+        self.check_exit(app);
+    }
+
+    fn control_flow(&self) -> ControlFlow {
+        let now = web_time::Instant::now();
+        // Render continuously while visible; the redraw libmobile paces by
+        // vsync wakes the loop for each frame.
         if self.resumed && self.shell.as_ref().is_some_and(Shell::has_surface) {
-            return Some(Duration::ZERO);
+            return ControlFlow::Poll;
         }
         // Otherwise wake for the release clock if it is due sooner.
         // And for a disk grade going stale (`Unknown` after twice the
@@ -668,9 +678,10 @@ impl<A: MorphApp> MobileApp for Adapter<A> {
             (Some(a), Some(b)) => Some(a.min(b)),
             (a, b) => a.or(b),
         };
-        let until = deadline.map(|at| at.saturating_duration_since(web_time::Instant::now()));
-        Some(until.map_or(DEFAULT_POLL_TIMEOUT, |until| {
+        let until = deadline.map(|at| at.saturating_duration_since(now));
+        let wait = until.map_or(DEFAULT_POLL_TIMEOUT, |until| {
             until.min(DEFAULT_POLL_TIMEOUT)
-        }))
+        });
+        ControlFlow::from_poll_timeout(Some(wait), now)
     }
 }
