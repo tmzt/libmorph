@@ -659,3 +659,69 @@ adds to section 7 and to step 7 (the release).
    section are in the release commit (the README section is an exception
    to Rule 3.1 for this release, as the decision table is), and every
    example in `examples/` builds and animates as before under 0.14.0.
+
+## Amendment — 2026-12-13 01:21 EST: frames on request is set on the Launch builder; continuous stays the default
+
+The owner's instructions: the frame mode "should be set in the builder",
+and "it's breaking because the behavior changed and that's important for
+a library like this, not just because of the API, but an app that
+already rendered should still work". This replaces the amendment of
+earlier today on calling out the break (its paragraph "frames are drawn
+only on request" and its smallest-move advice), and adds to sections 3,
+4 and 7 and steps 2 to 4 and 7.
+
+1. **The mode is a `Launch` setting.**
+
+   ```rust
+   #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+   pub enum Frames {
+       /// A frame every vsync, as 0.13 drew: libmorph requests the next
+       /// frame after each one. The default.
+       #[default]
+       Continuous,
+       /// A frame only when the app or libmorph requests one.
+       OnRequest,
+   }
+   impl Launch {
+       pub fn frames(self, frames: Frames) -> Self;
+   }
+   ```
+
+   `Continuous` runs on the same scheduler as `OnRequest`, with
+   libmorph requesting the next frame at the end of every frame, so both
+   get the deadline and vsync handling of this plan.
+2. **Android takes the same builder:** `run_android_with::<A>(app,
+   launch)`. `run_android::<A>(app)` stays, as
+   `run_android_with(app, Launch::default())`; `run` and `run_with` stay
+   as they are. `Launch` honours only `frames` on Android; its `window`
+   is a desktop setting.
+3. **`Launch` becomes `#[non_exhaustive]`,** so later settings are
+   additive. It is built with `Launch::new` and `Launch::default()`.
+4. **An app that already rendered still works.** Under `Continuous` it is
+   called every vsync, as under 0.13. `request_frame`, `request_frame_at`
+   and `ctx.frame_target()` work in both modes and do nothing harmful
+   under `Continuous`. `Frame` gains no field: the target time is
+   `ctx.frame_target()`, replacing `Frame::target` in the amendment of
+   this morning.
+5. **0.14.0 is breaking for its behaviour, called out as such.** Even
+   under `Continuous`, a caller can observe:
+   - the subsystem hooks (audio, camera, media, disk, memory samples)
+     running between frames rather than inside them;
+   - `dt` measured between frame targets;
+   - a `Skipped` frame logged;
+   - libmorph's own frames for events it did not handle before
+     (RedrawNeeded, scale and theme changes).
+
+   And `Launch` can no longer be built with braces. VERSIONS.md opens the
+   0.14.0 entry with a paragraph headed **Breaking: the frame loop is
+   rescheduled**, listing these, saying that apps drawing every frame
+   keep doing so unchanged, and showing how to opt in:
+   `Launch::default().frames(Frames::OnRequest)` with `request_frame`,
+   `request_frame_at` and `ctx.frame_target()`.
+6. **README.md**: the "Frames on request" section describes both modes,
+   that `Continuous` is the default, and how to opt in. The introduction
+   gains one sentence that apps can ask libmorph to draw only when
+   needed.
+7. **Who opts in:** the `idle` example (step 6) and Felt (step 8) use
+   `Frames::OnRequest`. Every other example stays `Continuous` and must
+   run exactly as before (step 3's Done when).
