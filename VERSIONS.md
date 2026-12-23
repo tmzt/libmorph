@@ -971,3 +971,24 @@ timers, and compute what to show from `ctx.frame_target()`.
 - Added: frame trace lines under the log target `libmorph::frames`
   (`frames t=<s> ev=schedule|lifecycle|frame ...`, at `trace`).
 - Changed: libmobile 0.5.12 to 0.5.13 (compatible).
+
+## libmorph 0.15.0 — 2026-12-22 (tag `v0.15.0`)
+
+A surface reconfigured only when it must be and never fatally, and device
+features an app can ask for
+(`docs/design/20261222_01_SURFACE_RECONFIGURE_AND_DEVICE_FEATURES_PLAN.md`).
+
+- **Breaking** (behaviour): a resize to the size the surface already has
+  no longer configures it; a frame is still requested.
+- **Breaking** (behaviour): a surface configure that wgpu rejects (on
+  native targets) is logged at `warn`, at most once every 5 s with a count,
+  and tried again before the next frame, instead of reaching wgpu's
+  default error handler, which panicked. While it keeps failing, managed
+  frames are skipped and `acquire_frame` returns `AcquireError::NotReady`.
+- Added: `MorphApp::features(adapter) -> FeaturesRequest`, the device
+  features to require or prefer, default none; a device restored after a
+  release is asked for the same set.
+- Added: `FeaturesRequest { required, preferred }` and
+  `FeaturesRequest::NONE`.
+- Added: `GpuError::Features(wgpu::Features)`, the required features the
+  adapter lacks (`GpuError` is `#[non_exhaustive]`).
