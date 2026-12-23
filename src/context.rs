@@ -183,6 +183,9 @@ pub struct MorphContext {
     /// `acquire_frame` found the surface lost and dropped it; the runner
     /// recreates it before the next iteration.
     pub(crate) surface_lost: bool,
+    /// The last surface configure was rejected by wgpu; it is tried again
+    /// before the next surface texture is acquired.
+    pub(crate) configure_pending: bool,
     /// The highest memory grade since the last resume (or the start).
     pub(crate) memory_pressure: Option<crate::MemoryPressure>,
     /// What `all_files_access` answers in a scripted run (the
@@ -240,6 +243,7 @@ impl MorphContext {
             memory_sampler: crate::memory::Sampler::default(),
             frame_presented: false,
             surface_lost: false,
+            configure_pending: false,
             memory_pressure: None,
             scripted_all_files_access: crate::shared_storage::AllFilesAccess::NotRequired,
             disk: crate::disk::DiskState::default(),
@@ -1064,9 +1068,9 @@ impl MorphContext {
             );
             return Err(AcquireError::Held);
         }
-        let surface = match &self.target {
+        match &self.target {
             None => return Err(AcquireError::NoSurface),
-            Some(Target::Surface(surface, _)) => surface,
+            Some(Target::Surface(..)) => {}
             #[cfg(script_runner)]
             Some(Target::Offscreen(texture)) => {
                 let frame = AcquiredFrame {
@@ -1079,6 +1083,15 @@ impl MorphContext {
                 self.frame_held = true;
                 return Ok(frame);
             }
+        };
+        if self.configure_pending {
+            self.reconfigure();
+            if self.configure_pending {
+                return Err(AcquireError::NotReady);
+            }
+        }
+        let Some(Target::Surface(surface, _)) = &self.target else {
+            return Err(AcquireError::NoSurface);
         };
         let texture = match surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(texture) => texture,
@@ -1153,11 +1166,17 @@ impl MorphContext {
         }
     }
 
-    /// Configure the surface again with the configuration it has.
+    /// Configure the surface again with the configuration it has. If wgpu
+    /// rejects it, `configure_pending` is set and a frame requested, so it
+    /// is tried again before the next surface texture is acquired.
     pub(crate) fn reconfigure(&mut self) {
         if let (Some(Target::Surface(surface, config)), Some(opened)) = (&self.target, &self.device)
         {
-            surface.configure(&opened.gpu.device, config);
+            let ok = configure_surface(&opened.gpu.device, surface, config);
+            self.configure_pending = !ok;
+            if !ok {
+                self.frames.request(crate::frames::FrameReason::Resize);
+            }
         }
     }
 
@@ -1166,6 +1185,53 @@ impl MorphContext {
         if let Some(store) = &mut self.pipeline_cache {
             store.save();
         }
+    }
+}
+
+/// How many configures wgpu has rejected, and when one was last logged.
+static CONFIGURE_FAILURES: std::sync::Mutex<(u64, Option<std::time::Instant>)> =
+    std::sync::Mutex::new((0, None));
+
+/// Configures `surface` with `config` on `device`; false if wgpu reported a
+/// validation error. On native targets the configure runs in a validation
+/// error scope, so a rejected configure (wgpu-core's `GpuWaitTimeout` when
+/// work is queued after its wait, for one) is logged at `warn`, at most
+/// once every 5 s with a count, instead of reaching wgpu's default handler,
+/// which panics. On the web a scope cannot be waited on, and the configure
+/// is made as it always was.
+pub(crate) fn configure_surface(
+    device: &wgpu::Device,
+    surface: &wgpu::Surface<'_>,
+    config: &wgpu::SurfaceConfiguration,
+) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    {
+        surface.configure(device, config);
+        true
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        surface.configure(device, config);
+        let Some(error) = pollster::block_on(scope.pop()) else {
+            return true;
+        };
+        let mut failures = CONFIGURE_FAILURES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        failures.0 += 1;
+        let now = std::time::Instant::now();
+        if failures
+            .1
+            .is_none_or(|last| now.duration_since(last) >= std::time::Duration::from_secs(5))
+        {
+            log::warn!(
+                "libmorph: surface configure rejected ({} so far), retried before the next frame: {error}",
+                failures.0
+            );
+            failures.1 = Some(now);
+        }
+        false
     }
 }
 

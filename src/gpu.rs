@@ -346,7 +346,7 @@ impl Opened {
             );
         }
         let config = apply_wgpu_config(config, &caps, wgpu_config, (width, height));
-        surface.configure(&self.gpu.device, &config);
+        crate::context::configure_surface(&self.gpu.device, surface, &config);
         Some(config)
     }
 }

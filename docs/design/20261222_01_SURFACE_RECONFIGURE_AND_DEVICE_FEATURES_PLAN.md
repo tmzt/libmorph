@@ -1,7 +1,7 @@
 ---
 title: A surface reconfigured only when it must be and never fatally, and device features an app can ask for
 date: 2026-12-22
-status: Draft
+status: In implementation
 covers:
   - "`Shell::resize` leaves the surface alone when the size it is given is the size it has"
   - "Every surface configure libmorph makes runs inside a validation error scope on native targets: a failure is logged and the configure retried before the next frame, instead of panicking"
@@ -136,3 +136,7 @@ fn features(adapter: wgpu::Features) -> FeaturesRequest {
    Under Rule 5.4 those changes are observable, so the release is 0.15.0,
    not the 0.14.1 proposed in libfelt's session.
    **Done when:** the tag `v0.15.0` is on GitHub.
+
+## Amendment — 2026-12-22 21:22 EST: implementation has started
+
+The owner, 2026-12-22, in libfelt's session: "yes" to this plan. The commit that implements step 1 sets `status: In implementation`. From here this document is immutable; it changes only on the owner's explicit instruction (Rule 1.5), and departures are recorded in `CHANGES.md`.

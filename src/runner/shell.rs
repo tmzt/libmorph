@@ -760,14 +760,18 @@ impl<A: MorphApp> Shell<A> {
             self.ctx.frames.request(FrameReason::Resize);
             return;
         }
-        let (Some(Target::Surface(surface, config)), Some(opened)) =
-            (&mut self.ctx.target, &self.ctx.device)
+        let (Some(Target::Surface(_, config)), Some(_)) = (&mut self.ctx.target, &self.ctx.device)
         else {
             return;
         };
-        (config.width, config.height) = size;
-        surface.configure(&opened.gpu.device, config);
-        self.ctx.surface_size = (config.width, config.height);
+        // The same size (Android's insets settling, for one): the surface
+        // stays as it is. Reconfiguring it waits for the device, and wgpu
+        // rejects the configure if work is still queued after that wait.
+        if (config.width, config.height) != size {
+            (config.width, config.height) = size;
+            self.ctx.reconfigure();
+        }
+        self.ctx.surface_size = size;
         self.ctx.frames.request(FrameReason::Resize);
     }
 
@@ -1016,6 +1020,14 @@ impl<A: MorphApp> Shell<A> {
     /// and the app says the frame needs presenting, and whether the app was
     /// reached (`update` and `render` ran).
     fn managed_frame(&mut self) -> (FrameStatus, Outcome) {
+        // A configure wgpu rejected is tried again first; while it fails
+        // there is no texture to draw into, as for a timeout.
+        if self.ctx.configure_pending && matches!(self.ctx.target, Some(Target::Surface(..))) {
+            self.ctx.reconfigure();
+            if self.ctx.configure_pending {
+                return (FrameStatus::Skipped, Outcome::Retry);
+            }
+        }
         let surface = match &self.ctx.target {
             None => return (FrameStatus::Skipped, Outcome::Hold),
             Some(Target::Surface(surface, _)) => surface,
