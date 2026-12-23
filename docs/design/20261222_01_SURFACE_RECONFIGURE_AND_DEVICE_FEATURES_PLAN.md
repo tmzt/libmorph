@@ -1,7 +1,7 @@
 ---
 title: A surface reconfigured only when it must be and never fatally, and device features an app can ask for
 date: 2026-12-22
-status: In implementation
+status: Implemented
 covers:
   - "`Shell::resize` leaves the surface alone when the size it is given is the size it has"
   - "Every surface configure libmorph makes runs inside a validation error scope on native targets: a failure is logged and the configure retried before the next frame, instead of panicking"
@@ -140,3 +140,11 @@ fn features(adapter: wgpu::Features) -> FeaturesRequest {
 ## Amendment — 2026-12-22 21:22 EST: implementation has started
 
 The owner, 2026-12-22, in libfelt's session: "yes" to this plan. The commit that implements step 1 sets `status: In implementation`. From here this document is immutable; it changes only on the owner's explicit instruction (Rule 1.5), and departures are recorded in `CHANGES.md`.
+
+## Amendment — 2026-12-22 21:31 EST: Implemented
+
+Every step is done and its **Done when:** holds.
+
+1. **The resize and the guarded configure:** 54bc767, with its departures in `CHANGES.md` (2d0e9b8): no unit test, since a configure needs a real surface. The tests pass with and without `script`. libfelt-demo built on this commit, drawing every frame without waiting on its submissions, started 8 times of 8 on the Pixel 10 Pro, with no panic and no configure rejected. Later, a 118 s round on each phone (S23 and Pixel at once) logged no panic and no rejected configure.
+2. **Device features:** 3e32fe2. The three `resolve_features` tests pass, as does the rest of the suite (232 tests without `script`, 277 with it). libfelt-demo asks for `TIMESTAMP_QUERY` as preferred and logs `timestamps=true` on the S23 (Adreno 740, period 52.08 ns) and on the Pixel (PowerVR DXT-48-1536, period 26.04 ns).
+3. **libmorph 0.15.0:** 6a6ec6f, tag `v0.15.0`, on GitHub.
