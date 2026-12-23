@@ -2690,3 +2690,7 @@ Changed in VERSIONS.md's 0.14.0 entry.
 ## 2026-12-22 21:17 EST — a surface reconfigured only when it must be, and device features
 
 Plan: `docs/design/20261222_01_SURFACE_RECONFIGURE_AND_DEVICE_FEATURES_PLAN.md` (new). A same-size resize leaves the surface alone; every surface configure runs in a validation error scope on native targets and is retried before the next frame if wgpu rejects it; `MorphApp::features` and `FeaturesRequest` let an app require or prefer device features. Released as 0.15.0. Asked for by the owner after libfelt-demo panicked on the Pixel 10 Pro and could not ask for `TIMESTAMP_QUERY`.
+
+## 2026-12-22 21:22 EST — surface reconfigure and device features plan, step 1: departures
+
+Plan: `docs/design/20261222_01_SURFACE_RECONFIGURE_AND_DEVICE_FEATURES_PLAN.md`, step 1. A configure needs a real surface, which neither the unit tests nor a scripted run have (its target is offscreen), and the decision before acquiring is three lines inline in `managed_frame` and `acquire_frame`, not a helper. So step 1 adds no unit test, and its check is the device one: libfelt-demo on libmorph at this commit, drawing every frame without waiting on its submissions, started 8 times of 8 on the Pixel 10 Pro with no panic and no configure rejected. The initial configure in `Opened::configure` is guarded too, but logs only: it has no context to set `configure_pending` on.
