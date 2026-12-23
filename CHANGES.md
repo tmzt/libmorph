@@ -2686,3 +2686,7 @@ a hidden or occluded surface holds its frame for 250 ms unless an event
 asks for one, under both `FramePacing` modes. It replaces a busy loop
 of about 22,000 redraws a second on a locked Mac. It is listed as
 Changed in VERSIONS.md's 0.14.0 entry.
+
+## 2026-12-22 21:17 EST — a surface reconfigured only when it must be, and device features
+
+Plan: `docs/design/20261222_01_SURFACE_RECONFIGURE_AND_DEVICE_FEATURES_PLAN.md` (new). A same-size resize leaves the surface alone; every surface configure runs in a validation error scope on native targets and is retried before the next frame if wgpu rejects it; `MorphApp::features` and `FeaturesRequest` let an app require or prefer device features. Released as 0.15.0. Asked for by the owner after libfelt-demo panicked on the Pixel 10 Pro and could not ask for `TIMESTAMP_QUERY`.
