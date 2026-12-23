@@ -466,6 +466,7 @@ impl<A: MorphApp> Handler<A> {
                 Some(&surface),
                 request,
                 A::limits,
+                A::features,
                 A::MEMORY_HINTS,
             )
             .await?;

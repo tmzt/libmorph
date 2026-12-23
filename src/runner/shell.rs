@@ -461,6 +461,7 @@ impl<A: MorphApp> Shell<A> {
             surface,
             self.ctx.request,
             &self.ctx.limits,
+            self.ctx.features,
             A::MEMORY_HINTS,
         ));
         let opened = match reopened {
@@ -1295,6 +1296,7 @@ mod tests {
                 None,
                 request,
                 Counting::limits,
+                Counting::features,
                 Counting::MEMORY_HINTS,
             )
             .await

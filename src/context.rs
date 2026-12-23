@@ -123,6 +123,8 @@ pub struct MorphContext {
     pub(crate) instance: wgpu::Instance,
     /// The limits first granted; a restore asks for the same.
     pub(crate) limits: wgpu::Limits,
+    /// The app's features as first granted, asked for again on a restore.
+    pub(crate) features: wgpu::Features,
     /// How the first device was asked for; a restore asks the same way.
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     pub(crate) request: DeviceRequest,
@@ -205,6 +207,7 @@ impl MorphContext {
         Self {
             instance: gpu.instance,
             limits: gpu.limits,
+            features: gpu.features,
             request: gpu.request,
             device: Some(gpu.opened),
             spec,

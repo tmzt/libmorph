@@ -234,6 +234,7 @@ impl<A: MorphApp> Adapter<A> {
                 Some(&surface),
                 request,
                 A::limits,
+                A::features,
                 A::MEMORY_HINTS,
             )
             .await?;

@@ -13,6 +13,9 @@ pub enum GpuError {
     /// The adapter can't meet the app's required limits; one entry per
     /// field.
     Limits(Vec<LimitFailure>),
+    /// The adapter lacks these of the app's required features
+    /// ([`MorphApp::features`](crate::MorphApp::features)).
+    Features(wgpu::Features),
 }
 
 impl fmt::Display for GpuError {
@@ -34,6 +37,12 @@ impl fmt::Display for GpuError {
                     )?;
                 }
                 Ok(())
+            }
+            Self::Features(missing) => {
+                write!(
+                    f,
+                    "the adapter lacks the app's required features: {missing:?}"
+                )
             }
         }
     }
@@ -69,6 +78,37 @@ impl LimitsRequest {
             preferred: base.clone(),
         }
     }
+}
+
+/// The device features an app asks for, as whole `wgpu::Features` sets
+/// ([`MorphApp::features`](crate::MorphApp::features)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct FeaturesRequest {
+    /// Bring-up fails with [`GpuError::Features`] if the adapter lacks any.
+    pub required: wgpu::Features,
+    /// Granted where the adapter has them.
+    pub preferred: wgpu::Features,
+}
+
+impl FeaturesRequest {
+    /// Nothing: what libmorph asks for when the app doesn't say.
+    pub const NONE: FeaturesRequest = FeaturesRequest {
+        required: wgpu::Features::empty(),
+        preferred: wgpu::Features::empty(),
+    };
+}
+
+/// The features to request: `required`, every one of which the adapter
+/// must have, and those of `preferred` it has.
+pub(crate) fn resolve_features(
+    request: &FeaturesRequest,
+    adapter: wgpu::Features,
+) -> Result<wgpu::Features, GpuError> {
+    let missing = request.required - adapter;
+    if !missing.is_empty() {
+        return Err(GpuError::Features(missing));
+    }
+    Ok(request.required | (request.preferred & adapter))
 }
 
 /// The limits to request: `required` must fit the adapter (every field that
@@ -178,6 +218,9 @@ pub(crate) struct Opened {
 pub(crate) struct BringUp {
     pub instance: wgpu::Instance,
     pub limits: wgpu::Limits,
+    /// The app's features as granted (`PIPELINE_CACHE`, libmorph's own,
+    /// not among them).
+    pub features: wgpu::Features,
     pub request: DeviceRequest,
     pub opened: Opened,
 }
@@ -243,11 +286,12 @@ async fn adapter(
 async fn open(
     adapter: wgpu::Adapter,
     limits: &wgpu::Limits,
+    features: wgpu::Features,
     request: DeviceRequest,
     memory_hints: wgpu::MemoryHints,
 ) -> Result<Opened, GpuError> {
     let info = adapter.get_info();
-    let required_features = if request.pipeline_cache
+    let cache = if request.pipeline_cache
         && wgpu::util::pipeline_cache_key(&info).is_some()
         && adapter.features().contains(wgpu::Features::PIPELINE_CACHE)
     {
@@ -255,6 +299,7 @@ async fn open(
     } else {
         wgpu::Features::empty()
     };
+    let required_features = features | cache;
     let (device, queue) = adapter
         .request_device(&wgpu::DeviceDescriptor {
             label: Some("libmorph"),
@@ -280,6 +325,7 @@ pub(crate) async fn bring_up(
     surface: Option<&wgpu::Surface<'_>>,
     request: DeviceRequest,
     limits: fn(&wgpu::Limits) -> LimitsRequest,
+    features: fn(wgpu::Features) -> FeaturesRequest,
     memory_hints: wgpu::MemoryHints,
 ) -> Result<BringUp, GpuError> {
     let adapter = adapter(&instance, surface, request).await?;
@@ -293,28 +339,31 @@ pub(crate) async fn bring_up(
     };
     let base = base.using_resolution(adapter.limits());
     let limits = resolve_limits(&limits(&base), &adapter.limits())?;
-    let opened = open(adapter, &limits, request, memory_hints).await?;
+    let features = resolve_features(&features(adapter.features()), adapter.features())?;
+    let opened = open(adapter, &limits, features, request, memory_hints).await?;
     Ok(BringUp {
         instance,
         limits,
+        features,
         request,
         opened,
     })
 }
 
 /// A device again after a release: an adapter for `surface`, then a device
-/// with the `limits` first granted, so everything the app built against
-/// them still fits.
+/// with the `limits` and `features` first granted, so everything the app
+/// built against them still fits.
 #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
 pub(crate) async fn reopen(
     instance: &wgpu::Instance,
     surface: Option<&wgpu::Surface<'_>>,
     request: DeviceRequest,
     limits: &wgpu::Limits,
+    features: wgpu::Features,
     memory_hints: wgpu::MemoryHints,
 ) -> Result<Opened, GpuError> {
     let adapter = adapter(instance, surface, request).await?;
-    open(adapter, limits, request, memory_hints).await
+    open(adapter, limits, features, request, memory_hints).await
 }
 
 impl Opened {
@@ -463,6 +512,47 @@ mod tests {
             Bgra8UnormSrgb
         );
         assert_eq!(choose_format(&[], Bgra8Unorm, None, true), Bgra8Unorm);
+    }
+
+    mod features {
+        use crate::gpu::{FeaturesRequest, GpuError, resolve_features};
+        use wgpu::Features as F;
+
+        /// An adapter with timestamps and a pipeline cache, and no more.
+        const ADAPTER: F = F::TIMESTAMP_QUERY.union(F::PIPELINE_CACHE);
+
+        #[test]
+        fn none_asks_for_nothing() {
+            assert_eq!(
+                resolve_features(&FeaturesRequest::NONE, ADAPTER).unwrap(),
+                F::empty()
+            );
+        }
+
+        #[test]
+        fn required_is_granted_and_preferred_is_intersected() {
+            let request = FeaturesRequest {
+                required: F::TIMESTAMP_QUERY,
+                preferred: F::PIPELINE_CACHE | F::SHADER_F64,
+            };
+            assert_eq!(resolve_features(&request, ADAPTER).unwrap(), ADAPTER);
+        }
+
+        #[test]
+        fn a_missing_required_feature_fails_and_is_named() {
+            let request = FeaturesRequest {
+                required: F::TIMESTAMP_QUERY | F::SHADER_F64,
+                preferred: F::empty(),
+            };
+            match resolve_features(&request, ADAPTER) {
+                Err(GpuError::Features(missing)) => {
+                    assert_eq!(missing, F::SHADER_F64);
+                    let text = GpuError::Features(missing).to_string();
+                    assert!(text.contains("SHADER_F64"), "{text}");
+                }
+                other => panic!("expected GpuError::Features, got {other:?}"),
+            }
+        }
     }
 
     mod limits {

@@ -6,8 +6,8 @@ use crate::log_once::log_once;
 use crate::script::ScriptReply;
 use crate::service::ServiceEvent;
 use crate::{
-    AudioSetup, GpuEvent, GpuInBackground, Key, KeyStatus, LimitsRequest, MorphContext,
-    Permissions, Touch,
+    AudioSetup, FeaturesRequest, GpuEvent, GpuInBackground, Key, KeyStatus, LimitsRequest,
+    MorphContext, Permissions, Touch,
 };
 
 /// A window's new size for [`MorphApp::on_resize`].
@@ -274,6 +274,27 @@ pub trait MorphApp: Sized + 'static {
     /// ```
     fn limits(base: &wgpu::Limits) -> LimitsRequest {
         LimitsRequest::base(base)
+    }
+
+    /// The device features to ask for, before [`init`](Self::init), given
+    /// the adapter's. Every one of `required` must be there, or bring-up
+    /// fails with [`GpuError::Features`](crate::GpuError::Features); those
+    /// of `preferred` the adapter has are granted. What was granted is
+    /// `ctx.device().features()`, and a device restored after a release is
+    /// asked for the same set. Default: none.
+    ///
+    /// ```
+    /// # use libmorph::{wgpu, FeaturesRequest};
+    /// fn features(_adapter: wgpu::Features) -> FeaturesRequest {
+    ///     FeaturesRequest {
+    ///         required: wgpu::Features::empty(),
+    ///         preferred: wgpu::Features::TIMESTAMP_QUERY,
+    ///     }
+    /// }
+    /// ```
+    fn features(adapter: wgpu::Features) -> FeaturesRequest {
+        let _ = adapter;
+        FeaturesRequest::NONE
     }
 
     /// The surface configuration to apply. Called at every attach when

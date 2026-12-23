@@ -31,7 +31,15 @@ pub(crate) fn run<A: MorphApp>(
     };
     let gpu = pollster::block_on(async {
         let instance = gpu::instance(None).await;
-        gpu::bring_up(instance, None, request, A::limits, A::MEMORY_HINTS).await
+        gpu::bring_up(
+            instance,
+            None,
+            request,
+            A::limits,
+            A::features,
+            A::MEMORY_HINTS,
+        )
+        .await
     })?;
     let adapter = gpu.opened.adapter.get_info();
     let mut spec = run.spec;
